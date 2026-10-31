@@ -39,7 +39,7 @@ export default function UgsSections({view, state, onNavigate, onDialog}: Props) 
       <div className="ugs-hero-art" aria-hidden="true"><div className="ugs-flag-lines" /><Image src="/brand/ugs-logo.png" alt="" width={512} height={512} unoptimized priority /><span>UNION GAMING</span></div>
     </section>
     <NextAction state={state} />
-    <div className="spot-banner spot-duo" aria-hidden="true">{/* eslint-disable-next-line @next/next/no-img-element */}<img src="/brand/spotlight-duo.jpg" alt="" className="" loading="lazy"/><span>Two players. One league.</span></div>
+    <div className="spot-banner spot-duo" aria-hidden="true">{/* eslint-disable-next-line @next/next/no-img-element */}<img src="/brand/spotlight-duo-wide.png" alt="" className="" loading="lazy"/><span>Two players. One league.</span></div>
     <div className="ugs-section-heading"><div><span className="eyebrow">YOUR COMMUNITY</span><h2>Find your next game.</h2></div><Globe2 size={22} aria-hidden="true" /></div>
     <div className="ugs-feature-grid">
       <article className="panel ugs-feature-card"><span className="ugs-feature-icon"><Trophy size={25} /></span><span className="eyebrow">COMPETE</span><h2>Club Champions</h2><p>One community. No easy matches. Follow qualification, find your fixtures and see how our players rank.</p><a className="text-btn" href={viewHref(state?.tournament ? 'overview' : 'matchroom')}>Open competition <ArrowRight size={17} /></a></article>

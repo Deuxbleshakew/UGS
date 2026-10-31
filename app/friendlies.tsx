@@ -17,7 +17,7 @@ const eventText:Record<string,string>={logged:'Logged after the fact',reassigned
 
 const STAR_OPTIONS=[3.5,4,4.5,5];
 const starsWithLegacy=(current:number|null|undefined)=>current!=null&&current<3.5?[current,...STAR_OPTIONS]:STAR_OPTIONS;
-const formatLabel=(mode:'clubs'|'ultimate')=>mode==='ultimate'?'Ultimate Team':'Clubs';
+const formatLabel=(mode:'clubs'|'ultimate')=>mode==='ultimate'?'Ultimate Team':'3.5–5 Star Clubs';
 function LinkAccountForm({person,data,onDone}:{person:DirectoryPlayer;data:Data;onDone:()=>void}){
   const [choice,setChoice]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
   async function link(){setBusy(true);setError('');try{await api('friendlies',{action:'link-player',accountId:person.id,...(choice==='new'?{create:true}:{playerId:choice})});onDone();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
@@ -78,7 +78,7 @@ function LogForm({data,timezone,onDone}:{data:Data;timezone?:string;onDone:()=>v
   }
   return <div className="sched-form">
     {!timezone&&<p className="notice warning">Set your timezone in My Profile first. The date you enter is read in your profile timezone.</p>}
-    <label className="field">Game mode<select value={gameMode} onChange={e=>setGameMode(e.target.value as 'clubs'|'ultimate')}><option value="clubs">Clubs</option><option value="ultimate">Ultimate Team</option></select></label>
+    <label className="field">Game mode<select value={gameMode} onChange={e=>setGameMode(e.target.value as 'clubs'|'ultimate')}><option value="clubs">3.5–5 Star Clubs</option><option value="ultimate">Ultimate Team</option></select></label>
     {owner&&<label className="field">First player <small>{data.me.ranked?'Leave as you to log your own game.':'Your admin account has no linked Elo player; choose your separate player account.'}</small><select value={first} onChange={e=>{setFirst(e.target.value);setOpp('');}}><option value="">{data.me.ranked?'You':'Choose a player'}</option>{choices.map(p=><option key={p.id} value={p.id}>{p.name}{p.ranked?'':' · Link for Elo'}</option>)}</select></label>}
     <label className="field">{owner&&first?'Second player':'Played against'}<select value={opp} onChange={e=>setOpp(e.target.value)}><option value="">Choose a player</option>{choices.filter(p=>p.id!==first).map(p=><option key={p.id} value={p.id}>{p.name}{p.ranked?'':' · Link for Elo'}</option>)}</select></label>
     {owner&&missingLink.map(p=><LinkAccountForm key={p.id} person={p} data={data} onDone={onDone}/>)}
@@ -106,7 +106,7 @@ function OrganizeForm({data,timezone,onDone}:{data:Data;timezone?:string;onDone:
   }
   return <div className="sched-form">
     {!timezone&&<p className="notice warning">Set your timezone in My Profile first. Times you enter are read in your profile timezone.</p>}
-    <label className="field">Game mode<select value={gameMode} onChange={e=>setGameMode(e.target.value as 'clubs'|'ultimate')}><option value="clubs">Clubs</option><option value="ultimate">Ultimate Team</option></select></label>
+    <label className="field">Game mode<select value={gameMode} onChange={e=>setGameMode(e.target.value as 'clubs'|'ultimate')}><option value="clubs">3.5–5 Star Clubs</option><option value="ultimate">Ultimate Team</option></select></label>
     <label className="field">First player<select value={first} onChange={e=>{setFirst(e.target.value);setSecond('');}}><option value="">You</option>{eligible.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
     <label className="field">Second player<select value={second} onChange={e=>setSecond(e.target.value)}><option value="">Choose a player</option>{eligible.filter(p=>p.id!==first).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
     <label className="field">Date and time <small>{timezone||'no timezone saved'} · local time</small><input type="datetime-local" value={when} onChange={e=>setWhen(e.target.value)}/></label>
@@ -214,7 +214,7 @@ export default function Friendlies({timezone,mode='active'}:{timezone?:string;mo
   const action=(key:'invite'|'organize'|'log')=>setActiveAction(current=>current===key?null:key);
   return <div className="friendlies-hub">
     <section className="friendlies-hero" aria-labelledby="friendlies-heading">
-      <div className="friendlies-hero-copy"><span className="eyebrow">UGS · PLAYER MATCHES</span><h2 id="friendlies-heading">Your next match starts here.</h2><p>Challenge a friend, play Clubs or Ultimate Team, and keep every result together.</p>
+      <div className="friendlies-hero-copy"><span className="eyebrow">UGS · PLAYER MATCHES</span><h2 id="friendlies-heading">Your next match starts here.</h2><p>Challenge a friend, play with 3.5–5 star clubs or Ultimate Team, and keep every result together.</p>
         <div className="friendlies-hero-actions"><button type="button" className="btn primary" onClick={()=>action('invite')} disabled={!data.me.eligible}><Plus size={17}/>Invite a player</button><button type="button" className="btn secondary" onClick={()=>action('log')} disabled={!data.me.eligible}><ClipboardCheck size={17}/>Log a result</button></div>
       </div><div className="friendlies-hero-art" aria-hidden="true"><div><Gamepad2 size={34}/><span>CLUBS</span></div><Swords size={30}/><div><Gamepad2 size={34}/><span>ULTIMATE</span></div></div>
     </section>
@@ -228,18 +228,18 @@ export default function Friendlies({timezone,mode='active'}:{timezone?:string;mo
         {activeAction&&<div ref={actionPanelRef} className="friendlies-action-panel"><div className="friendlies-action-panel-head"><div><span className="eyebrow">{activeAction==='invite'?'NEW CHALLENGE':activeAction==='organize'?'ORGANIZER MATCH':'PLAYED RESULT'}</span><h3>{activeAction==='invite'?'Invite a player':activeAction==='organize'?'Arrange a friendly for two players':'Log a game you already played'}</h3></div><button type="button" className="icon-btn" aria-label="Close match form" onClick={()=>setActiveAction(null)}><X size={19}/></button></div>
           {activeAction==='invite'?<>
             {!data.directory.some(p=>p.eligible)&&<div className="notice"><p><b>No one is available to invite yet.</b></p>{data.unavailable?.length?<ul>{data.unavailable.map(u=><li key={u.name}><b>{u.name}</b>: {u.reason}</li>)}</ul>:<p className="fine-print">Other players appear once their gaming profile is complete.</p>}</div>}
-            <div className="friendlies-form-grid"><label className="field">Game mode<select value={gameMode} onChange={e=>setGameMode(e.target.value as 'clubs'|'ultimate')}><option value="clubs">Clubs</option><option value="ultimate">Ultimate Team</option></select></label><label className="field">Opponent<select value={who} onChange={e=>setWho(e.target.value)}><option value="">Choose a player</option>{data.directory.filter(p=>p.eligible).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label></div>
+            <div className="friendlies-form-grid"><label className="field">Game mode<select value={gameMode} onChange={e=>setGameMode(e.target.value as 'clubs'|'ultimate')}><option value="clubs">3.5–5 Star Clubs</option><option value="ultimate">Ultimate Team</option></select></label><label className="field">Opponent<select value={who} onChange={e=>setWho(e.target.value)}><option value="">Choose a player</option>{data.directory.filter(p=>p.eligible).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label></div>
             {timeForm('Send invitation',()=>void send({action:'invite',inviteeId:who,local:when,mode:gameMode,message}),!who)}
             <p className="fine-print">The other player must accept your proposed time. You can have up to {data.me.maxPending} pending invitations.</p>
           </>:activeAction==='organize'&&data.me.owner?<OrganizeForm data={data} timezone={timezone} onDone={()=>void load()}/>:<LogForm data={data} timezone={timezone} onDone={()=>void load()}/>}
         </div>}
       </section>
       <section className="friendlies-board" aria-labelledby="friendlies-board-title"><div className="friendlies-section-head"><div><span className="eyebrow">MATCH BOARD</span><h3 id="friendlies-board-title">Upcoming & waiting</h3></div><a className="friendlies-history-link" href={viewHref('history')}>View match history <ArrowRight size={16}/></a></div>
-        <div className="friendlies-mode-filters" role="group" aria-label="Filter friendlies by game mode">{([['all','All'],['clubs','Clubs'],['ultimate','Ultimate Team']] as const).map(([value,label])=><button type="button" key={value} className={matchFilter===value?'active':''} aria-pressed={matchFilter===value} onClick={()=>setMatchFilter(value)}>{label}</button>)}</div>
+        <div className="friendlies-mode-filters" role="group" aria-label="Filter friendlies by game mode">{([['all','All'],['clubs','3.5–5 Star Clubs'],['ultimate','Ultimate Team']] as const).map(([value,label])=><button type="button" key={value} className={matchFilter===value?'active':''} aria-pressed={matchFilter===value} onClick={()=>setMatchFilter(value)}>{label}</button>)}</div>
         {needsAnswer.length>0&&<div className="friendlies-match-group"><h4>Needs your answer <span>{needsAnswer.length}</span></h4><div className="friendlies-match-grid">{needsAnswer.map(card)}</div></div>}
         <div className="friendlies-match-group"><h4>Scheduled & pending <span>{upcoming.length}</span></h4>{upcoming.length?<div className="friendlies-match-grid">{upcoming.map(card)}</div>:<div className="friendlies-empty"><Gamepad2 size={32}/><strong>{matchFilter==='all'?'No matches on the calendar yet.':`No ${formatLabel(matchFilter)} matches right now.`}</strong><p>Invite someone to get a game started.</p><button type="button" className="btn secondary" onClick={()=>action('invite')}><Plus size={16}/>Invite a player</button></div>}</div>
       </section>
-      <p className="friendlies-rules-note">Clubs use optional 3.5–5 star ratings. Ultimate Team has no club-star adjustment. Winning by more and keeping a clean sheet increase Elo. <a href={viewHref('guide')}>Read the rules</a>.</p>
+      <p className="friendlies-rules-note">In a club friendly, each player can use any 3.5–5 star club and record that club’s rating. Ultimate Team has no club-star adjustment. Winning by more and keeping a clean sheet increase Elo. <a href={viewHref('guide')}>Read the rules</a>.</p>
     </>}
   </div>;
 }
