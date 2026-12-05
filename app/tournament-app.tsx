@@ -147,6 +147,12 @@ export default function TournamentApp() {
           <div className="ugs-nav-divider" />
           <p className="ugs-nav-group-title">Community</p>
           {(['elo', 'friendlies', 'history'] as const).map(id => navLink(id))}
+          <div className="ugs-nav-divider" />
+          <p className="ugs-nav-group-title">Discord tournament</p>
+          <a className="ugs-nav-link" href="/tournament/standings"><BarChart3 size={18} aria-hidden="true"/><span>Standings</span></a>
+          <a className="ugs-nav-link" href="/tournament/matches"><CalendarDays size={18} aria-hidden="true"/><span>Matches</span></a>
+          <a className="ugs-nav-link" href="/tournament/bracket"><GitBranch size={18} aria-hidden="true"/><span>Bracket</span></a>
+          <a className="ugs-nav-link" href="/tournament/players"><Users size={18} aria-hidden="true"/><span>Players</span></a>
         </div>}
         {navLink('tiquicia')}
         {navLink('profile')}
