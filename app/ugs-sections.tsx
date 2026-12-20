@@ -5,6 +5,7 @@ import {RulesGuide} from './guide-history';
 import HistoryHub from './history-hub';
 import TiquiciaRoster from './tiquicia-roster';
 import NextAction from './next-action';
+import EaCheckPanel from './ea-check-panel';
 import {ugsViews, viewHref, type UgsView} from './ugs-navigation';
 
 type Props = {view: UgsView; state: AppState | null; onNavigate: (view: string) => void; onDialog: (type: string) => void};
@@ -64,6 +65,7 @@ export default function UgsSections({view, state, onNavigate, onDialog}: Props) 
     <div className="ugs-context-strip"><Shield size={19} /><span>Owner workspace</span><strong>{state.tournament?.name ?? 'Create your first tournament'}</strong><button className="text-btn" onClick={() => onDialog('switch')}>Your tournaments <ArrowRight size={15} /></button></div>
     <div className="ugs-destination-grid"><Destination view="settings" title="Tournament setup & access" description="Use the existing player invitations, Unity imports and exports." /><Destination view="roster" title="Players & photos" description="Add players and upload their photos." /><Destination view="review" title="Review queue" description="Review submitted evidence, resolve disputes and finalize results." /></div>
     <section className="panel ugs-admin-actions"><h2>Tournament tools</h2><p>Choose a tournament above before managing its fixtures.</p><div className="ugs-actions"><button className="btn primary" onClick={() => onDialog('create')}>Create tournament <ArrowRight size={16} /></button><button className="btn secondary" disabled={!state.tournament || state.member?.role !== 'admin'} onClick={() => onDialog('fixture')}>Add fixture</button><button className="btn secondary" onClick={() => onNavigate('playoffs')}>Open qualification</button></div></section>
+    <EaCheckPanel />
   </>;
 
   return null;
