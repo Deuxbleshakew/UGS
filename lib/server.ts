@@ -3,13 +3,14 @@ import {database} from '@/scripts/local-store.mjs';
 import {getSettings as getScheduleSettings} from './scheduling-server';
 import { getCurrentUser, sameOrigin, changePassword, type CurrentUser } from "./auth";
 import seed from "@/data/draw-config.json";
-import { configSchema, reportSchema, validateMatchReport, warnings, standings, managerRows, playerRows, awards, csv, type Config, type Fixture } from "./domain";
+import { configSchema, reportSchema, validateMatchReport, warnings, standings, statusNames, managerRows, playerRows, awards, csv, type Config, type Fixture } from "./domain";
 import { z } from "zod";
+import {createHash,timingSafeEqual} from "node:crypto";
 import { ensurePlayers, listPlayers, communityRankings, listPlayoffs, managerPlayer, addPlayer, updatePlayer, deletePlayer, createPlayoff, advancePlayoff, autoAdvancePlayoffs, cancelPlayoff, getClubStars, setClubStars, CompetitionError } from './competition-server';
 import {accountDirectory, addAccountToTournament, assignUsername, authorizePlayer, authorizeViewer, createPlayerUser, AccountAccessError} from './account-access';
 import {AccountRecoveryError,issuePasswordReset,renameAccountUsername} from './account-recovery';
 import {getJoinLink, saveJoinLink} from './join-link';
-import { checkPlayoffReport, fixtureSide } from './competition';
+import { checkPlayoffReport, fixtureSide, stageLabel } from './competition';
 import {tournamentRole} from './access-policy';
 import {getProfile,saveProfile} from './profile-server';
 import {memberCountries} from './countries-server';
@@ -61,6 +62,25 @@ async function bytes(request:Request,limit:number){
 async function body(request:Request){try{return JSON.parse(new TextDecoder().decode(await bytes(request,2*1024*1024)));}catch(e){if(e instanceof HttpError)throw e;fail("Send a valid JSON file.");}}
 function json(data:unknown,status=200){return Response.json(data,{status,headers:{"Cache-Control":"no-store"}});}
 function checkReport(report:Parameters<typeof validateMatchReport>[0],fixture:Fixture){try{validateMatchReport(report,fixture);}catch(e){fail((e as Error).message);}}
+
+/** Checks and stores one proof image for a fixture awaiting its report. Used by the website and the Discord bot. */
+async function storeProof(t:Tournament,f:Fixture,user:CurrentUser,contents:ArrayBuffer,name:string,category:string){
+  const tid=t.id,size=contents.byteLength;
+  if(size<12||size>8*1024*1024)fail("Choose a JPEG, PNG or WebP image up to 8 MB.");
+  if(!['final-score','match-facts','players','shootout'].includes(category))fail("Choose a proof category.");
+  const head=new Uint8Array(contents),ascii=(a:number,b:number)=>new TextDecoder().decode(head.slice(a,b));
+  const mime=head[0]===255&&head[1]===216&&head[2]===255?'image/jpeg':head[0]===137&&ascii(1,4)==='PNG'&&head[4]===13&&head[5]===10&&head[6]===26&&head[7]===10?'image/png':ascii(0,4)==='RIFF'&&ascii(8,12)==='WEBP'?'image/webp':null;
+  if(!mime)fail("The file is not a supported image. SVG and renamed files are not accepted.");
+  const count=await query("SELECT COUNT(*) AS n FROM proofs WHERE fixture_id=?",f.id).first<{n:number}>();if((count?.n??0)>=12)fail("This match already has 12 proof images.");
+  const pid=id(),key=`${tid}/${f.id}/${pid}`,at=now();await proofStore.put(key,contents);
+  try{
+    const saved=await db().batch([
+      query("INSERT INTO proofs(id,tournament_id,fixture_id,uploader,uploaded_at,category,name,mime,size,key) SELECT ?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM fixtures WHERE id=? AND version=? AND status IN ('scheduled','correction')) AND (SELECT COUNT(*) FROM proofs WHERE fixture_id=?)<12",pid,tid,f.id,user.userId,at,category,name.slice(0,120),mime,size,key,f.id,f.version,f.id),
+      query('INSERT INTO audit(id,tournament_id,fixture_id,actor_id,actor_name,at,action,reason,"before","after") SELECT ?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM proofs WHERE id=?)',id(),tid,f.id,user.userId,user.displayName,at,"upload-proof","Original image stored.","null",JSON.stringify({id:pid,category,size}),pid),
+    ]);if(saved[0].meta.changes!==1)fail("The report changed during upload. Reopen it.",409);
+  }catch(e){await proofStore.delete(key);throw e;}
+  return {id:pid,key};
+}
 
 async function changeFixture(t:Tournament,m:Member,user:CurrentUser,f:Fixture,data:Record<string,unknown>){
   requireOpenMatchweek(t.id,f);
@@ -327,20 +347,8 @@ export async function handle(request:Request,path:string[]):Promise<Response>{
           const buffered=await bytes(request,8*1024*1024+65536);
           const form=await new Request(request.url,{method:"POST",headers:request.headers,body:buffered}).formData();
           const file=form.get("file"),category=String(form.get("category"));
-          if(!(file instanceof File)||file.size<12||file.size>8*1024*1024)fail("Choose a JPEG, PNG or WebP image up to 8 MB.");
-          if(!['final-score','match-facts','players','shootout'].includes(category))fail("Choose a proof category.");
-          const contents=await file.arrayBuffer(),head=new Uint8Array(contents),ascii=(a:number,b:number)=>new TextDecoder().decode(head.slice(a,b));
-          const mime=head[0]===255&&head[1]===216&&head[2]===255?'image/jpeg':head[0]===137&&ascii(1,4)==='PNG'&&head[4]===13&&head[5]===10&&head[6]===26&&head[7]===10?'image/png':ascii(0,4)==='RIFF'&&ascii(8,12)==='WEBP'?'image/webp':null;
-          if(!mime)fail("The file is not a supported image. SVG and renamed files are not accepted.");
-          const count=await query("SELECT COUNT(*) AS n FROM proofs WHERE fixture_id=?",f.id).first<{n:number}>();if((count?.n??0)>=12)fail("This match already has 12 proof images.");
-          const pid=id(),key=`${tid}/${f.id}/${pid}`,at=now();await proofStore.put(key,contents);
-          try{
-            const saved=await db().batch([
-              query("INSERT INTO proofs(id,tournament_id,fixture_id,uploader,uploaded_at,category,name,mime,size,key) SELECT ?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM fixtures WHERE id=? AND version=? AND status IN ('scheduled','correction')) AND (SELECT COUNT(*) FROM proofs WHERE fixture_id=?)<12",pid,tid,f.id,user.userId,at,category,file.name.slice(0,120),mime,file.size,key,f.id,f.version,f.id),
-              query('INSERT INTO audit(id,tournament_id,fixture_id,actor_id,actor_name,at,action,reason,"before","after") SELECT ?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM proofs WHERE id=?)',id(),tid,f.id,user.userId,user.displayName,at,"upload-proof","Original image stored.","null",JSON.stringify({id:pid,category,size:file.size}),pid),
-            ]);if(saved[0].meta.changes!==1)fail("The report changed during upload. Reopen it.",409);
-          }catch(e){await proofStore.delete(key);throw e;}
-          return json({id:pid});
+          if(!(file instanceof File))fail("Choose a JPEG, PNG or WebP image up to 8 MB.");
+          return json({id:(await storeProof(t,f,user,await file.arrayBuffer(),file.name,category)).id});
         }
       }
       if(request.method==="POST")return changeFixture(t,m,user,f,await body(request));
@@ -461,7 +469,11 @@ export async function handle(request:Request,path:string[]):Promise<Response>{
       ]);if(saved[0].meta.changes!==1)fail("The tournament changed. Refresh before importing fixtures.",409);return json({ok:true});
     }
     fail("Endpoint not found.",404);
-  }catch(error){
+  }catch(error){return failure(error);}
+}
+
+function failure(error:unknown){
+  {
     if(error instanceof Error&&error.message.startsWith('Matchweek'))return json({error:error.message},409);
     if(error instanceof CompetitionError||error instanceof AccountAccessError||error instanceof AccountRecoveryError||error instanceof TournamentDeletionError)return json({error:error.message},error.status);
     if(error instanceof HttpError)return json({error:error.message},error.status);
@@ -471,3 +483,136 @@ export async function handle(request:Request,path:string[]):Promise<Response>{
   }
 }
 
+
+// ---------------------------------------------------------------------------------------------
+// Discord bot connection. The bot is a Discord front end for the website's own tournament: it
+// reads the table, fixtures and bracket, and lets a player whose Discord is linked to their UGS
+// account submit a result (score + final-score screenshot) or confirm/dispute one. It goes through
+// the same rules as the website (changeFixture, storeProof). It can never finalize, edit, request
+// corrections or touch Elo: those stay with the organizer on the website.
+// Protected by BOT_API_TOKEN (at least 32 characters). Without it the connection is switched off.
+// ---------------------------------------------------------------------------------------------
+const sha=(x:string)=>createHash('sha256').update(x).digest();
+function botAuthorized(request:Request){
+  const expected=process.env.BOT_API_TOKEN?.trim()??'';
+  if(expected.length<32)fail("The Discord bot connection is switched off.",503);
+  const given=/^Bearer (.+)$/.exec(request.headers.get('authorization')??'')?.[1]?.trim()??'';
+  if(!given||!timingSafeEqual(sha(given),sha(expected)))fail("Wrong bot key.",401);
+}
+async function botTournament(){
+  const t=await query("SELECT t.* FROM tournaments t JOIN accounts a ON a.id=t.owner_id AND a.owner=1 ORDER BY t.created_at DESC LIMIT 1").first<Tournament>();
+  if(!t)fail("There is no tournament yet.",404);
+  return t;
+}
+async function botUser(discord:unknown):Promise<CurrentUser>{
+  const did=String(discord??'');if(!/^\d{15,22}$/.test(did))fail("Unknown Discord user.");
+  const row=await query("SELECT a.id,a.name,a.email,a.owner,u.username FROM discord_links d JOIN accounts a ON a.id=d.account_id LEFT JOIN account_usernames u ON u.account_id=a.id WHERE d.discord_user_id=? AND NOT EXISTS(SELECT 1 FROM account_status x WHERE x.account_id=a.id)",did).first<{id:string;name:string;email:string;owner:number;username:string|null}>();
+  if(!row)fail("Link your Discord in My Profile on the UGS website first.",403);
+  return {userId:row.id,displayName:row.name,email:row.email,username:row.username,isOwner:row.owner===1};
+}
+type BotSide={name:string;manager:string|null;discord:string[]};
+async function botContext(t:Tournament){
+  const config=configSchema.parse(JSON.parse(t.config)),shown=maskUndrawnManagers(config,false),players=listPlayers(t.owner_id);
+  const links=await all<{manager_id:string|null;player_id:string|null;discord:string}>("SELECT m.manager_id,m.player_id,d.discord_user_id AS discord FROM members m JOIN discord_links d ON d.account_id=m.user_id WHERE m.tournament_id=? AND NOT EXISTS(SELECT 1 FROM account_status x WHERE x.account_id=m.user_id)",t.id);
+  const side=(f:Fixture,which:'home'|'away'):BotSide=>{
+    const s=fixtureSide(f,which,shown,players),ident=f.kind==='player'?f[which]:config.clubs.find(c=>c.id===f[which])?.manager??null;
+    const manager=f.kind==='player'?null:shown.managers.find(m=>m.id===config.clubs.find(c=>c.id===f[which])?.manager)?.name??null;
+    return {name:s.name,manager:config.clubs.some(c=>c.manager)?manager:null,discord:ident?links.filter(l=>(f.kind==='player'?l.player_id:l.manager_id)===ident).map(l=>l.discord):[]};
+  };
+  const view=(f:Fixture,withScore:boolean)=>({id:f.id,version:f.version,stage:f.stage,label:stageLabel(f),matchday:f.matchday,scheduled:f.scheduled,status:f.status,statusLabel:statusNames[f.status]??f.status,
+    home:side(f,'home'),away:side(f,'away'),finalizedAt:f.finalized_at,
+    score:(withScore||f.status==='finalized')&&f.report?{home:f.report.homeScore,away:f.report.awayScore,shootout:f.report.shootout??null}:null});
+  return {config,view};
+}
+/** The fixture sides the linked user plays for (not the organizer's general access). */
+function ownSide(m:Member,f:Fixture,c:Config):'home'|'away'|null{
+  const ident=f.kind==='player'?m.player_id:m.manager_id;if(!ident)return null;
+  const of=(id:string)=>f.kind==='player'?id:c.clubs.find(cl=>cl.id===id)?.manager;
+  return of(f.home)===ident?'home':of(f.away)===ident?'away':null;
+}
+
+export async function handleBot(request:Request,path:string[]):Promise<Response>{
+  try{
+    botAuthorized(request);
+    const url=new URL(request.url),t=await botTournament();ensurePlayers(t.owner_id);
+    const {config:c,view}=await botContext(t),fixtures=()=>getFixtures(t.id);
+    const tournament={id:t.id,name:t.name,revision:t.revision,locked:!!t.locked_at};
+    const route=path.join('/');
+    if(request.method==='GET'){
+      if(route==='status')return json({tournament});
+      if(route==='standings'){
+        const shown=maskUndrawnManagers(c,false),drawn=c.clubs.some(x=>x.manager);
+        const rows=standings(c,await fixtures(),'league').map((r,i)=>({rank:i+1,club:r.name,short:r.shortName??r.name,manager:drawn?shown.managers.find(m=>m.id===r.manager)?.name??null:null,
+          played:r.played,wins:r.wins,draws:r.draws,losses:r.losses,gf:r.gf,ga:r.ga,gd:r.gd,points:r.points,form:r.form}));
+        return json({tournament,rows});
+      }
+      if(route==='me'){
+        const user=await botUser(url.searchParams.get('discord'));
+        const m=await query("SELECT * FROM members WHERE tournament_id=? AND user_id=?",t.id,user.userId).first<Member>();
+        return json({tournament,name:user.displayName,member:!!m,role:m?tournamentRole(user.isOwner,user.userId,t.owner_id,m.role):null});
+      }
+      if(route==='fixtures'){
+        const scope=url.searchParams.get('scope')==='mine'?'mine':'open',all=await fixtures();
+        if(scope==='open')return json({tournament,fixtures:all.filter(f=>f.status!=='finalized').map(f=>view(f,false))});
+        const user=await botUser(url.searchParams.get('discord')),m=await membership(user,t.id);
+        const mine=all.filter(f=>f.status!=='finalized'&&ownSide(m,f,c));
+        return json({tournament,fixtures:mine.map(f=>({...view(f,true),you:ownSide(m,f,c),youReported:f.submitted_by===user.userId}))});
+      }
+      if(route==='bracket'){
+        const ko=(await fixtures()).filter(f=>f.stage!=='league').sort((a,b)=>(a.stage==='final'?1:0)-(b.stage==='final'?1:0)||(a.playoff_round??0)-(b.playoff_round??0)||(a.tie_id??'').localeCompare(b.tie_id??'')||(a.leg??0)-(b.leg??0));
+        const groups=new Map<string,ReturnType<typeof view>[]>();
+        for(const f of ko){const label=f.stage==='final'?'Final':`Playoffs · Round ${f.playoff_round??1}`;if(!groups.has(label))groups.set(label,[]);groups.get(label)!.push(view(f,false));}
+        return json({tournament,rounds:[...groups].map(([name,list])=>({name,fixtures:list}))});
+      }
+      if(route==='results'){
+        const since=url.searchParams.get('since')??'';
+        const done=(await fixtures()).filter(f=>f.status==='finalized'&&f.finalized_at&&f.finalized_at>since).sort((a,b)=>a.finalized_at!.localeCompare(b.finalized_at!)).slice(0,50);
+        return json({tournament,results:done.map(f=>view(f,true))});
+      }
+      fail("Endpoint not found.",404);
+    }
+    if(request.method!=='POST')fail('Method not allowed.',405);
+    if(route==='report'){
+      // Multipart: discord, fixture, homeScore, awayScore, optional homePens/awayPens, file (final-score screenshot).
+      const buffered=await bytes(request,8*1024*1024+65536);
+      const form=await new Request(request.url,{method:"POST",headers:request.headers,body:buffered}).formData();
+      const user=await botUser(form.get('discord')),m=await membership(user,t.id);
+      const raw=await query("SELECT * FROM fixtures WHERE id=? AND tournament_id=?",String(form.get('fixture')??''),t.id).first<Record<string,unknown>>();if(!raw)fail("Match not found.",404);
+      const f=unpack(raw);
+      if(!ownSide(m,f,c))fail("You can only report your own matches from Discord.",403);
+      if(!['scheduled','correction'].includes(f.status))fail("This match already has a report. Check it on the website.",409);
+      requireOpenMatchweek(t.id,f);
+      const n=(k:string)=>{const v=form.get(k);if(v==null||v==='')return null;const x=Number(v);if(!Number.isInteger(x)||x<0||x>99)fail("Scores must be whole numbers from 0 to 99.");return x;};
+      const homeScore=n('homeScore'),awayScore=n('awayScore'),homePens=n('homePens'),awayPens=n('awayPens');
+      if(homeScore==null||awayScore==null)fail("Enter both scores.");
+      if((homePens==null)!==(awayPens==null))fail("Enter both penalty scores, or neither.");
+      const file=form.get('file');if(!(file instanceof File))fail("Attach the final-score screenshot.");
+      const report={homeScore,awayScore,playedAt:now(),home:{},away:{},events:[],notes:"Reported from Discord.",...(homePens!=null?{shootout:{home:homePens,away:awayPens!}}:{})};
+      const proof=await storeProof(t,f,user,await file.arrayBuffer(),file.name||'discord-screenshot',"final-score");
+      const fresh=unpack((await query("SELECT * FROM fixtures WHERE id=?",f.id).first<Record<string,unknown>>())!);
+      try{await changeFixture(t,m,user,fresh,{action:'submit',version:fresh.version,report});}
+      catch(e){
+        // The report was refused: remove the screenshot this call stored, so the match is as before.
+        const gone=await query("DELETE FROM proofs WHERE id=? AND EXISTS(SELECT 1 FROM fixtures WHERE id=? AND status IN ('scheduled','correction'))",proof.id,f.id).run();
+        if(gone.meta.changes===1){
+          await proofStore.delete(proof.key);
+          await auditInsert(t.id,user,"remove-proof","Discord report was refused, so its screenshot was removed.",{proofId:proof.id,category:"final-score"},null,f.id).run();
+        }
+        throw e;
+      }
+      const after=unpack((await query("SELECT * FROM fixtures WHERE id=?",f.id).first<Record<string,unknown>>())!);
+      return json({tournament,fixture:{...view(after,true),you:ownSide(m,after,c)},reporter:user.displayName});
+    }
+    if(route==='respond'){
+      const input=z.object({discord:z.string(),fixture:z.string().min(1).max(80),action:z.enum(['confirm','dispute']),reason:z.string().max(2000).optional()}).parse(await body(request));
+      const user=await botUser(input.discord),m=await membership(user,t.id);
+      const raw=await query("SELECT * FROM fixtures WHERE id=? AND tournament_id=?",input.fixture,t.id).first<Record<string,unknown>>();if(!raw)fail("Match not found.",404);
+      const f=unpack(raw);if(!ownSide(m,f,c))fail("Only the opposing player can confirm or dispute this report.",403);
+      const reason=input.action==='confirm'?'Confirmed from Discord.':(input.reason??'').trim();
+      await changeFixture(t,m,user,f,{action:input.action,version:f.version,reason});
+      const after=unpack((await query("SELECT * FROM fixtures WHERE id=?",f.id).first<Record<string,unknown>>())!);
+      return json({tournament,fixture:view(after,true),by:user.displayName});
+    }
+    fail("Endpoint not found.",404);
+  }catch(error){return failure(error);}
+}
