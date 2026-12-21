@@ -1,6 +1,6 @@
 'use client';
 import {useEffect,useState} from 'react';
-import {Activity,CalendarDays,RefreshCw,Trophy} from 'lucide-react';
+import {Activity,BarChart3,CalendarDays,LayoutGrid,Medal,RefreshCw,Trophy,Users} from 'lucide-react';
 import {api} from './ui';
 import type {EaClubView,EaHistoryType} from '@/lib/ea-club';
 import {EVENT_GROUPS} from '@/lib/ea-events';
@@ -20,12 +20,17 @@ const letter={win:'W',draw:'D',loss:'L',unknown:'?'} as const;
 const label={win:'Win',draw:'Draw',loss:'Loss',unknown:'Result unknown'} as const;
 const FILTERS:[EaHistoryType,string][]=[['all','All'],['league','League'],['friendly','Friendly']];
 const STEP=10;
+type Tab='overview'|'players'|'records';
+const TABS:[Tab,string,typeof Users][]=[['overview','Overview',LayoutGrid],['players','Players',Users],['records','Records',Medal]];
+// The chosen tab is kept while the page stays open, also when the data reloads.
+let lastTab:Tab='overview';
 
 /** RB Tiquicia's EA Pro Clubs stats. Reads saved data only; EA is contacted solely by the organizer's
  *  Refresh now and by the scheduled 4 AM / 4 PM update. Never affects tournament results or Elo. */
 export default function TiquiciaEaStats(){
   const [view,setView]=useState<EaClubView|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState<Busy>('');
-  const [type,setType]=useState<EaHistoryType>('all'),[limit,setLimit]=useState(STEP);
+  const [type,setType]=useState<EaHistoryType>('all'),[limit,setLimit]=useState(STEP),[tab,setTabState]=useState<Tab>(lastTab);
+  const setTab=(t:Tab)=>{lastTab=t;setTabState(t);};
   const path=(t:EaHistoryType,l:number)=>`tiquicia/ea?type=${t}&limit=${l}`;
   useEffect(()=>{
     let live=true;
@@ -58,15 +63,14 @@ export default function TiquiciaEaStats(){
       {error&&view&&<p className="inline-error" role="alert">{error}</p>}
       {view==null&&!error&&<p className="fine-print">Loading…</p>}
       {data&&showStats&&<>
-        <ClubSummary data={data}/>
-        <EaInsights data={data} part="top"/>
-        <Trophies trophies={data.trophies}/>
-        <Squad data={data} manage={manage}/>
-        <Form form={data.form}/>
-        <Keepers keepers={data.keepers}/>
-        <Estimates estimates={data.estimates}/>
-        <EaInsights data={data} part="bottom"/>
-        {manage&&data.otherNames.length>0&&<Others others={data.otherNames} manage={manage}/>}
+        <ClubHeader data={data}/>
+        <div className="tq-ea-tabs" role="tablist" aria-label="EA stats sections">{TABS.map(([t,text,Icon])=><button key={t} type="button" role="tab" id={'tq-tab-'+t} aria-selected={tab===t} aria-controls="tq-ea-tabpanel" className={tab===t?'active':''} onClick={()=>setTab(t)}><Icon size={16}/> {text}</button>)}</div>
+        <div id="tq-ea-tabpanel" role="tabpanel" aria-labelledby={'tq-tab-'+tab} className="tq-ea-tabpanel">
+          {tab==='overview'&&<><ClubStats data={data}/><EaInsights data={data} part="overview"/><Trophies trophies={data.trophies}/></>}
+          {tab==='players'&&<><Squad data={data} manage={manage}/><Form form={data.form}/><Keepers keepers={data.keepers}/><Estimates estimates={data.estimates}/><EaInsights data={data} part="players"/>
+            {manage&&data.otherNames.length>0&&<Others others={data.otherNames} manage={manage}/>}</>}
+          {tab==='records'&&<EaInsights data={data} part="records"/>}
+        </div>
       </>}
     </section>}
   </>;
@@ -98,7 +102,7 @@ function MatchRow({m}:{m:Match}){
     <span className={`tq-ea-chip ${m.result}`} role="img" aria-label={label[m.result]}>{letter[m.result]}</span>
     <span className="tq-ea-opp"><b>{m.opponent}</b><small>{m.type} · {when(m.playedAt)}{m.dnf&&' · Someone quit early'}</small></span>
     <strong className="tq-ea-score">{m.goalsFor??'?'}–{m.goalsAgainst??'?'}</strong></summary>
-    <div className="tq-ea-table-wrap"><table className="tq-ea-table tq-ea-team"><caption>Human players’ totals (EA sends no bot stats)</caption><thead><tr><th scope="col">Players of</th><th scope="col">Shots</th><th scope="col">Passes</th><th scope="col">Pass %</th><th scope="col">Tackles</th><th scope="col">Tackle %</th></tr></thead>
+    <p className="tq-ea-cap" aria-hidden="true">Human players’ totals (EA sends no bot stats)</p><div className="tq-ea-table-wrap"><table className="tq-ea-table tq-ea-team"><caption className="tq-sr">Human players’ totals (EA sends no bot stats)</caption><thead><tr><th scope="col">Players of</th><th scope="col">Shots</th><th scope="col">Passes</th><th scope="col">Pass %</th><th scope="col">Tackles</th><th scope="col">Tackle %</th></tr></thead>
       <tbody>{([['RB Tiquicia',m.team.us],[m.opponent,m.team.them]] as const).map(([n,x])=><tr key={n}><th scope="row">{n}</th><td>{show(x.shots)}</td><td>{show(x.passes)}</td><td>{show(x.passPct,'%')}</td><td>{show(x.tackles)}</td><td>{show(x.tacklePct,'%')}</td></tr>)}</tbody></table></div>
     {m.players.length===0?<p className="fine-print">EA sent no player stats for this match.</p>
       :<SortTable id="match-players" rows={m.players} cols={MATCH_COLS} defaultSort="rating" rowKey={(p,i)=>p.name+i} caption="RB Tiquicia players (each player’s own character)"/>}
@@ -108,19 +112,26 @@ function MatchRow({m}:{m:Match}){
   </details></li>;
 }
 
-function ClubSummary({data}:{data:Data}){
-  const {club,standing,alltime,images}=data;
-  const items:[string,string][]=[['Record',club.wins==null?NO:`${club.wins}W ${show(club.draws)}D ${show(club.losses)}L`],['Games',show(club.games)],['Goals',club.goalsFor==null?NO:`${club.goalsFor} for · ${show(club.goalsAgainst)} against`],
-    ['Goals per game',dec(club.goalsPerGame)],['Conceded per game',dec(club.concededPerGame)],['Skill rating',show(club.skillRating)],['Best division',show(club.bestDivision)],
-    ['Promotions · relegations',club.promotions==null&&club.relegations==null?NO:`${show(club.promotions)} · ${show(club.relegations)}`],['Current division',show(standing?.currentDivision)],['Season points',show(standing?.points)],['Reputation tier',standing?.reputationTier==null?NO:`${standing.reputationTier} of 3`],
-    ['This season',standing?.wins==null?NO:`${standing.wins}W ${show(standing.draws)}D ${show(standing.losses)}L · ${show(standing.goalsFor)}–${show(standing.goalsAgainst)}`],['Win streak',show(club.winStreak)],['Unbeaten streak',show(club.unbeatenStreak)],['Stadium',club.stadium||NO],
-    ['All-time points',show(alltime?.points)],['All-time clean sheets',show(alltime?.cleanSheets)],
+function ClubHeader({data}:{data:Data}){
+  const {club,standing,images}=data;
+  return <div className="tq-ea-club"><EaImage src={images.crest} alt="Club crest" size={56}/>
+    <div><strong>{club.name}</strong><span>{standing?.currentDivision!=null?`Division ${standing.currentDivision}`:'Division not loaded yet'}{standing?.reputationTier!=null&&` · Reputation tier ${standing.reputationTier} of 3`}{club.stadium&&` · ${club.stadium}`}</span></div>
+    <span className="tq-ea-badges"><EaImage src={images.division} alt={standing?.currentDivision!=null?`Division ${standing.currentDivision} badge`:''} size={40}/><EaImage src={images.reputation} alt={standing?.reputationTier!=null?`Reputation tier ${standing.reputationTier} icon`:''} size={40}/></span></div>;
+}
+function ClubStats({data}:{data:Data}){
+  const {club,standing,alltime}=data;
+  const key:[string,string][]=[
+    ['This season',standing?.wins==null?NO:`${standing.wins}W ${show(standing.draws)}D ${show(standing.losses)}L`],['Season points',show(standing?.points)],
+    ['Overall record',club.wins==null?NO:`${club.wins}W ${show(club.draws)}D ${show(club.losses)}L`],['Skill rating',show(club.skillRating)],
+    ['Goals per game',dec(club.goalsPerGame)],['Conceded per game',dec(club.concededPerGame)]];
+  const more:[string,string][]=[['Games',show(club.games)],['Goals',club.goalsFor==null?NO:`${club.goalsFor} for · ${show(club.goalsAgainst)} against`],
+    ['Season goals',standing?.goalsFor==null?NO:`${standing.goalsFor}–${show(standing.goalsAgainst)}`],['Current division',show(standing?.currentDivision)],['Best division',show(club.bestDivision)],
+    ['Reputation tier',standing?.reputationTier==null?NO:`${standing.reputationTier} of 3`],['Promotions · relegations',club.promotions==null&&club.relegations==null?NO:`${show(club.promotions)} · ${show(club.relegations)}`],
+    ['Win streak',show(club.winStreak)],['Unbeaten streak',show(club.unbeatenStreak)],['All-time points',show(alltime?.points)],['All-time clean sheets',show(alltime?.cleanSheets)],
     ['All-time league record',alltime?.wins==null?NO:`${alltime.wins}W ${show(alltime.draws)}D ${show(alltime.losses)}L · ${show(alltime.goalsFor)}–${show(alltime.goalsAgainst)}`]];
-  return <>
-    <div className="tq-ea-club"><EaImage src={images.crest} alt="Club crest" size={64}/>
-      <div><strong>{club.name}</strong><span>{standing?.currentDivision!=null?`Division ${standing.currentDivision}`:'Division not loaded yet'}{standing?.reputationTier!=null&&` · Reputation tier ${standing.reputationTier} of 3`}</span></div>
-      <span className="tq-ea-badges"><EaImage src={images.division} alt={standing?.currentDivision!=null?`Division ${standing.currentDivision} badge`:''} size={44}/><EaImage src={images.reputation} alt={standing?.reputationTier!=null?`Reputation tier ${standing.reputationTier} icon`:''} size={44}/></span></div>
-    <dl className="tq-ea-summary">{items.map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl></>;
+  const tiles=(l:[string,string][])=><dl className="tq-ea-summary">{l.map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>;
+  return <div className="tq-ea-section"><h3><BarChart3 size={16}/> Club</h3>{tiles(key)}
+    <details className="tq-ea-more-stats"><summary>More club stats</summary>{tiles(more)}</details></div>;
 }
 /** A picture from EA's image server; hidden if EA doesn't serve it. */
 function EaImage({src,alt,size}:{src:string|null;alt:string;size:number}){
@@ -161,7 +172,7 @@ const MATCH_COLS:Col<MP>[]=[{id:'name',label:'Player',value:p=>p.name,cell:p=><s
 function Squad({data,manage}:{data:Data;manage:Manage}){
   const [career,setCareer]=useState(false),squad=data.squad;
   type Squad=typeof squad[number];
-  return <div className="tq-ea-squad"><div className="tq-ea-subhead"><h3>Squad</h3>
+  return <div className="tq-ea-section"><div className="tq-ea-subhead"><h3>Squad</h3>
     {data.hasCareer&&<div className="tq-ea-filters" role="group" aria-label="Squad totals"><button type="button" className={'tq-ea-filter'+(!career?' active':'')} aria-pressed={!career} onClick={()=>setCareer(false)}>This season</button><button type="button" className={'tq-ea-filter'+(career?' active':'')} aria-pressed={career} onClick={()=>setCareer(true)}>Career at club</button></div>}</div>
     {squad.length===0?<p className="tq-empty">EA sent no squad stats.</p>:career
       ?<SortTable id="squad-career" rows={squad} cols={[nameCol<Squad>(),posCol,
@@ -188,7 +199,7 @@ const pos=(p:{position:string;count:number;of:number}|null)=>p?`${p.position} ($
 type F=Data['form'][number];
 function Form({form}:{form:Data['form']}){
   if(!form.length)return null;
-  return <div className="tq-ea-squad"><h3>Player form in saved matches</h3>
+  return <div className="tq-ea-section"><h3>Player form in saved matches</h3>
     <SortTable id="form" rows={form} defaultSort="ga90" rowKey={(p,i)=>p.name+i} cols={[nameCol<F>(),
       ...num<F>([['matches','Matches',p=>p.matches],['minutes','Minutes',p=>p.minutes],['goals','G',p=>p.goals],['assists','A',p=>p.assists]]),
       {id:'ga90',label:'G+A per 90',value:p=>p.gaPer90,cell:p=>dec(p.gaPer90)},{id:'rating',label:'Avg rating',value:p=>p.averageRating,cell:p=>dec(p.averageRating)},
@@ -203,7 +214,7 @@ function Form({form}:{form:Data['form']}){
 
 type K=Data['keepers'][number];
 function Keepers({keepers}:{keepers:Data['keepers']}){
-  return <div className="tq-ea-squad"><h3>Goalkeepers</h3>
+  return <div className="tq-ea-section"><h3>Goalkeepers</h3>
     {keepers.length===0?<p className="tq-empty">No RB Tiquicia player has played in goal in a saved match yet. EA doesn’t give stats for an AI goalkeeper.</p>
       :<SortTable id="keepers" rows={keepers} defaultSort="savePct" rowKey={(k,i)=>k.name+i} cols={[{...nameCol<K>(),label:'Goalkeeper'},
         ...num<K>([['matches','Matches in goal',k=>k.matches],['saves','Saves',k=>k.saves],['conceded','Conceded',k=>k.goalsConceded],['savePct','Save %',k=>k.savePct,'%'],['cs','Clean sheets',k=>k.cleanSheets]])]}/>}
@@ -218,7 +229,7 @@ function Others({others,manage}:{others:Data['otherNames'];manage:NonNullable<Ma
 }
 
 function Trophies({trophies}:{trophies:Data['trophies']}){
-  return <div className="tq-ea-squad"><h3><Trophy size={16} className="tq-ea-icon"/> Trophies and playoffs</h3>
+  return <div className="tq-ea-section"><h3><Trophy size={16}/> Trophies and playoffs</h3>
     {trophies==null?<p className="tq-empty">Not loaded yet. It appears after the next update.</p>
       :trophies.length===0?<p className="tq-empty">EA lists no playoff achievements for RB Tiquicia yet.</p>
       :<ul className="tq-ea-trophies">{trophies.map((t,i)=><li key={i}>{t.map(([k,v])=><span key={k}><small>{k}</small> {v}</span>)}</li>)}</ul>}
@@ -231,7 +242,7 @@ function Estimates({estimates}:{estimates:Data['estimates']}){
   const [group,setGroup]=useState(EVENT_GROUPS[0].group);
   if(!estimates.length)return null;
   const g=EVENT_GROUPS.find(x=>x.group===group)!;
-  return <div className="tq-ea-squad"><div className="tq-ea-subhead"><h3>Estimated stats <span className="tq-ea-est">Estimate</span></h3>
+  return <div className="tq-ea-section"><div className="tq-ea-subhead"><h3>Estimated stats <span className="tq-ea-est">Estimate</span></h3>
     <div className="tq-ea-filters" role="group" aria-label="Estimated stat group">{EVENT_GROUPS.map(x=><button key={x.group} type="button" className={'tq-ea-filter'+(group===x.group?' active':'')} aria-pressed={group===x.group} onClick={()=>setGroup(x.group)}>{x.group}</button>)}</div></div>
     <SortTable key={g.group} id={'estimates-'+g.group} rows={estimates} defaultSort={g.stats[0].key} rowKey={(e,i)=>e.name+i} cols={[nameCol<E>(),
       {id:'used',label:'Matches used',value:e=>e.rowsUsed,cell:e=><>{e.rowsUsed} of {e.rowsTotal}</>},

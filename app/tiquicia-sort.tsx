@@ -29,11 +29,12 @@ export function SortTable<T>({id,rows,cols,defaultSort,rowKey,caption}:{id:strin
     const next:Sort=sort.id===col.id?{id:col.id,dir:sort.dir==='desc'?'asc':'desc'}:{id:col.id,dir:firstDir(rows,col)};
     remembered.set(id,next);setSort(next);
   }
-  return <div className="tq-ea-table-wrap"><table className="tq-ea-table tq-sort">{caption&&<caption>{caption}</caption>}
+  // The caption is shown above the scroll area so it never gets cut off on a phone.
+  return <>{caption&&<p className="tq-ea-cap" aria-hidden="true">{caption}</p>}<div className="tq-ea-table-wrap"><table className="tq-ea-table tq-sort">{caption&&<caption className="tq-sr">{caption}</caption>}
     <thead><tr>{cols.map(c=>{
       const on=active?.id===c.id,can=c.sortable!==false;
       return <th key={c.id} scope="col" aria-sort={on?(sort.dir==='desc'?'descending':'ascending'):undefined}>
         {can?<button type="button" className={'tq-sort-btn'+(on?' on':'')} onClick={()=>choose(c)} title="Sort">{c.label}<span aria-hidden="true">{on?(sort.dir==='desc'?' ▼':' ▲'):''}</span></button>:c.label}</th>;})}</tr></thead>
     <tbody>{sorted.map((r,i)=><tr key={rowKey(r,i)}>{cols.map((c,j)=>{const body=c.cell?c.cell(r):(()=>{const v=c.value(r);return empty(v)?'No data':v;})();
-      return j===0?<th key={c.id} scope="row">{body}</th>:<td key={c.id}>{body}</td>;})}</tr>)}</tbody></table></div>;
+      return j===0?<th key={c.id} scope="row">{body}</th>:<td key={c.id}>{body}</td>;})}</tr>)}</tbody></table></div></>;
 }
