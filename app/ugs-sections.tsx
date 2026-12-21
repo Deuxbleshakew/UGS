@@ -1,9 +1,10 @@
 import Image from 'next/image';
-import {ArrowRight, CalendarDays, Gamepad2, Globe2, Shield, Trophy, Users} from 'lucide-react';
+import {ArrowRight, Gamepad2, Globe2, Shield, Trophy, Users} from 'lucide-react';
 import type {AppState} from './ui';
 import {RulesGuide} from './guide-history';
 import HistoryHub from './history-hub';
 import TiquiciaRoster from './tiquicia-roster';
+import TiquiciaEaStats from './tiquicia-ea-stats';
 import NextAction from './next-action';
 import EaCheckPanel from './ea-check-panel';
 import {ugsViews, viewHref, type UgsView} from './ugs-navigation';
@@ -58,7 +59,7 @@ export default function UgsSections({view, state, onNavigate, onDialog}: Props) 
 
   if (view === 'tiquicia') return <>
     <section className="ugs-team-hero"><div><span className="eyebrow">UNION GAMING · PRO CLUBS</span><h2>RB Tiquicia</h2><p>Our club.<br /><strong>Our people.</strong></p><div className="ugs-team-description">RB Tiquicia is the community’s Pro Clubs team, bringing our Costa Rican roots and international friendships onto the pitch.</div></div><div className="ugs-team-crest"><Image src="/brand/rb-tiquicia.png" alt="RB Tiquicia team crest supplied by the community" width={640} height={641} unoptimized priority /></div></section>
-    <div className="ugs-team-info"><TiquiciaRoster /><section className="panel"><CalendarDays size={24} /><h2>Fixtures & results</h2><p>No RB Tiquicia fixtures or results have been published here yet.</p></section></div>
+    <div className="ugs-team-info"><TiquiciaRoster /><TiquiciaEaStats /></div>
   </>;
 
   if (view === 'admin' && state?.user.isOwner) return <>

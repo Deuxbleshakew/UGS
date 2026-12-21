@@ -1,0 +1,33 @@
+/* RB Tiquicia EA Pro Clubs stats. Neutral tints so light and dark themes both read well. */
+.tq-ea,.tq-ea-recent,.tq-ea>*{min-width:0}
+.tq-ea{grid-column:1/-1;display:grid;gap:16px;align-content:start}
+.tq-ea-head{display:flex;gap:14px;align-items:flex-start}.tq-ea-head svg{flex:none;margin-bottom:0!important}.tq-ea-head h2{margin:0 0 6px}
+.tq-ea-admin{display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:14px;border-radius:12px;background:rgba(128,128,128,.08)}
+.tq-ea-admin .notice{flex-basis:100%;margin:0}.tq-ea-admin .btn{display:inline-flex;align-items:center;gap:7px}
+.tq-ea-switch{display:flex;align-items:center;gap:8px;font-size:.9rem;font-weight:600;cursor:pointer}.tq-ea-switch input{width:18px;height:18px}
+.tq-ea-summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;margin:0}
+.tq-ea-summary>div{padding:12px;border-radius:12px;background:rgba(128,128,128,.08)}.tq-ea-summary dt{font-size:.72rem;opacity:.7;text-transform:uppercase;letter-spacing:.04em}.tq-ea-summary dd{margin:4px 0 0;font-weight:800;overflow-wrap:anywhere}
+.tq-ea-squad h3{font-size:16px;margin:4px 0 10px}
+.tq-ea-table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;border-radius:10px}
+.tq-ea-table{width:100%;border-collapse:collapse;font-size:.85rem;white-space:nowrap}
+.tq-ea-table th,.tq-ea-table td{padding:8px 10px;text-align:right;border-bottom:1px solid rgba(128,128,128,.2)}
+.tq-ea-table thead th{font-size:.72rem;text-transform:uppercase;opacity:.7}
+.tq-ea-table th[scope=row],.tq-ea-table thead th:first-child{text-align:left}
+.tq-ea-table th[scope=row]{font-size:.85rem;font-weight:700;text-transform:none;opacity:1}
+.tq-ea-table th[scope=row] small{display:block;font-weight:400;opacity:.65}
+.tq-ea-motm{color:#bd8a28}
+.tq-ea-matches{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:8px}
+.tq-ea-matches li,.tq-ea-matches details{min-width:0}
+.tq-ea-matches details{border-radius:12px;background:rgba(128,128,128,.08)}
+.tq-ea-matches summary{display:flex;align-items:center;gap:12px;padding:10px 12px;cursor:pointer;list-style:none}
+.tq-ea-matches summary::-webkit-details-marker{display:none}
+.tq-ea-matches details[open] summary{border-bottom:1px solid rgba(128,128,128,.2)}
+.tq-ea-matches details>:not(summary){margin:8px 10px 10px}
+.tq-ea-opp{flex:1;min-width:0;display:grid}.tq-ea-opp b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.tq-ea-opp small{opacity:.65}
+.tq-ea-score{font-size:1.05rem;flex:none}
+.tq-ea-chip{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font-weight:800;font-size:.8rem;color:#fff;flex:none}
+.tq-ea-chip.unknown{background:#9aa0a6}.tq-ea-hidden{font-weight:400;opacity:.65}.tq-ea-hide{padding:4px 10px!important;font-size:.78rem!important;min-height:0!important}
+.tq-ea-chip.win{background:#2f7d4f}.tq-ea-chip.draw{background:#6b7280}.tq-ea-chip.loss{background:#b83a3a}
+.tq-ea-recent .fine-print{margin-top:12px}
+.tq-ea-others{margin-top:16px}.tq-ea-others h3{font-size:15px;margin:0 0 4px}.tq-ea-others ul{list-style:none;padding:0;margin:8px 0;display:grid;gap:6px}
+.tq-ea-others li{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 12px;border-radius:10px;background:rgba(128,128,128,.08);overflow-wrap:anywhere}
