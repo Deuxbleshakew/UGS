@@ -22,7 +22,7 @@ import {getAvatar,avatarInfo,saveAvatar,removeAvatar,AVATAR_UPLOAD_LIMIT} from '
 import {disableAccount,enableAccount,deleteAccount,accountActivity,removeMember} from './user-management';
 import {listSquads,saveSquad,deleteSquad,setSquadsOpen} from './squads';
 import {listTiquicia,changeTiquicia} from './tiquicia';
-import {readEaClub,refreshEaClub,setEaClubEnabled,setEaClubPlayerHidden} from './ea-club';
+import {readEaClub,refreshEaClub,setEaClubAuto,setEaClubEnabled,setEaClubPlayerHidden,type EaHistoryType} from './ea-club';
 import {createTeamPlayoff,recordTeamTie,simulateTeamPlayoff,cancelTeamPlayoff,getTeamPlayoff} from './team-playoffs';
 import {answerParticipation,decideParticipation,isViewerByChoice} from './participation';
 import {deleteTournament,TournamentDeletionError} from './tournament-deletion';
@@ -129,12 +129,13 @@ export async function handle(request:Request,path:string[]):Promise<Response>{
       return json(await changePassword(user,await body(request)));
     }
     if(path[0]==='tiquicia'&&path[1]==='ea'&&path.length===2){
-      if(request.method==='GET')return json(readEaClub(user));
+      if(request.method==='GET')return json(readEaClub(user,{type:(url.searchParams.get('type')??'all') as EaHistoryType,limit:Number(url.searchParams.get('limit'))||10}));
       if(request.method==='POST'){
         const data=await body(request) as {action?:unknown};
         if(data?.action==='refresh')return json(await refreshEaClub(user));
         if(data?.action==='setEnabled')return json(setEaClubEnabled(user,data));
         if(data?.action==='setHidden')return json(setEaClubPlayerHidden(user,data));
+        if(data?.action==='setAuto')return json(setEaClubAuto(user,data));
         fail('Unknown action.');
       }
       fail('Method not allowed.',405);

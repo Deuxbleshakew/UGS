@@ -31,3 +31,21 @@
 .tq-ea-recent .fine-print{margin-top:12px}
 .tq-ea-others{margin-top:16px}.tq-ea-others h3{font-size:15px;margin:0 0 4px}.tq-ea-others ul{list-style:none;padding:0;margin:8px 0;display:grid;gap:6px}
 .tq-ea-others li{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 12px;border-radius:10px;background:rgba(128,128,128,.08);overflow-wrap:anywhere}
+/* v4: filters, history totals, coloured results, keepers, form */
+.tq-ea-filters{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}
+.tq-ea-filter{border:1px solid rgba(128,128,128,.35);background:transparent;color:inherit;border-radius:999px;padding:6px 14px;font:inherit;font-size:.82rem;font-weight:700;cursor:pointer}
+.tq-ea-filter.active{background:#2f5fa7;border-color:#2f5fa7;color:#fff}.tq-ea-filter:disabled{opacity:.6;cursor:default}
+.tq-ea-totals{display:grid;grid-template-columns:repeat(auto-fit,minmax(90px,1fr));gap:8px;margin:0 0 12px}
+.tq-ea-totals>div{padding:8px 10px;border-radius:10px;background:rgba(128,128,128,.08)}.tq-ea-totals .wide{grid-column:1/-1}
+.tq-ea-totals dt{font-size:.68rem;opacity:.7;text-transform:uppercase;letter-spacing:.04em}.tq-ea-totals dd{margin:2px 0 0;font-weight:800}.tq-ea-totals small{font-weight:400;opacity:.7}
+.tq-ea-totals .win{color:#2f9d5f}.tq-ea-totals .loss{color:#d04848}
+.tq-ea-match{border-left:5px solid transparent}
+.tq-ea-match.win{border-left-color:#2f9d5f;background:rgba(47,157,95,.12)!important}.tq-ea-match.win .tq-ea-score{color:#2f9d5f}
+.tq-ea-match.loss{border-left-color:#d04848;background:rgba(208,72,72,.12)!important}.tq-ea-match.loss .tq-ea-score{color:#d04848}
+.tq-ea-match.draw{border-left-color:#8b919a}
+.tq-ea-more{margin-top:10px;width:100%}
+.tq-ea-table caption{text-align:left;font-size:.72rem;text-transform:uppercase;letter-spacing:.04em;opacity:.7;padding:4px 0}
+.tq-ea-keeper{font-size:.85rem;margin:6px 10px 10px!important}
+.tq-ea-subhead{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}.tq-ea-subhead h3{margin:4px 0}.tq-ea-subhead .tq-ea-filters{margin:0}
+.tq-ea-trend{vertical-align:middle;color:#2f5fa7}
+html[data-theme="dark"] .tq-ea-trend{color:#7aa7ec}
