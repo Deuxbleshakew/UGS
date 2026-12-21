@@ -22,6 +22,7 @@ import {getAvatar,avatarInfo,saveAvatar,removeAvatar,AVATAR_UPLOAD_LIMIT} from '
 import {disableAccount,enableAccount,deleteAccount,accountActivity,removeMember} from './user-management';
 import {listSquads,saveSquad,deleteSquad,setSquadsOpen} from './squads';
 import {listTiquicia,changeTiquicia} from './tiquicia';
+import {tiquiciaPhotoVersions,getTiquiciaPhoto,setTiquiciaPhoto} from './tiquicia-photos';
 import {readEaClub,refreshEaClub,setEaClubAuto,setEaClubEnabled,setEaClubPlayerHidden,type EaHistoryType} from './ea-club';
 import {createTeamPlayoff,recordTeamTie,simulateTeamPlayoff,cancelTeamPlayoff,getTeamPlayoff} from './team-playoffs';
 import {answerParticipation,decideParticipation,isViewerByChoice} from './participation';
@@ -128,6 +129,19 @@ export async function handle(request:Request,path:string[]):Promise<Response>{
       if(request.method!=='POST')fail('Method not allowed.',405);
       return json(await changePassword(user,await body(request)));
     }
+    if(path[0]==='tiquicia-photo'&&path.length===2&&request.method==='GET'){
+      const a=getTiquiciaPhoto(path[1]);if(!a)fail('No picture.',404);
+      const etag=`"${a.version}-${a.size}"`,headers={ETag:etag,'Cache-Control':'private, no-cache','X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin'};
+      if(request.headers.get('if-none-match')===etag)return new Response(null,{status:304,headers});
+      return new Response(new Uint8Array(a.data),{headers:{...headers,'Content-Type':a.mime,'Content-Length':String(a.size),'Content-Disposition':'inline','Content-Security-Policy':"default-src 'none'"}});
+    }
+    if(path[0]==='tiquicia'&&path[1]==='photo'&&path.length===2&&request.method==='POST'){
+      const d=z.object({playerId:z.string().max(80),image:z.string().max(700000).nullable()}).parse(await body(request));
+      const m=d.image===null?null:/^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(d.image);
+      if(d.image!==null&&!m)fail('Send a JPEG, PNG or WebP picture.');
+      setTiquiciaPhoto(user,d.playerId,m?new Uint8Array(Buffer.from(m[2],'base64')):null);
+      return json({players:listTiquicia(),canEdit:user.isOwner,photos:tiquiciaPhotoVersions()});
+    }
     if(path[0]==='tiquicia'&&path[1]==='ea'&&path.length===2){
       if(request.method==='GET')return json(readEaClub(user,{type:(url.searchParams.get('type')??'all') as EaHistoryType,limit:Number(url.searchParams.get('limit'))||10}));
       if(request.method==='POST'){
@@ -141,8 +155,8 @@ export async function handle(request:Request,path:string[]):Promise<Response>{
       fail('Method not allowed.',405);
     }
     if(path[0]==='tiquicia'&&path.length===1){
-      if(request.method==='GET')return json({players:listTiquicia(),canEdit:user.isOwner});
-      if(request.method==='POST')return json(changeTiquicia(user,await body(request)));
+      if(request.method==='GET')return json({players:listTiquicia(),canEdit:user.isOwner,photos:tiquiciaPhotoVersions()});
+      if(request.method==='POST')return json({...changeTiquicia(user,await body(request)),photos:tiquiciaPhotoVersions()});
       fail('Method not allowed.',405);
     }
     if(path[0]==='participation'&&path.length===1){

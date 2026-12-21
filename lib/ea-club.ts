@@ -7,6 +7,7 @@ import {randomUUID} from 'node:crypto';
 import {z} from 'zod';
 import {database} from '@/scripts/local-store.mjs';
 import {AccountAccessError} from './account-access';
+import {parseEvents,decodeEvents,eventsComplete,EVENT_KEYS} from './ea-events';
 
 export const EA_CLUB_ID='483712';
 const BASE='https://proclubs.ea.com/api/fc/';
@@ -101,7 +102,11 @@ function ownPlayers(raw:Raw){
       shots:num(p.shots),passesMade:num(p.passesmade),passAttempts:num(p.passattempts),tacklesMade:num(p.tacklesmade),tackleAttempts:num(p.tackleattempts),
       manOfTheMatch:str(p.mom)==='1',redCards:num(p.redcards),
       saves:keeper?num(p.saves):null,goalsConceded:keeper?num(p.goalsconceded):null,cleanSheet:keeper?(num(p.cleansheetsgk)==null?null:num(p.cleansheetsgk)!>0):null,
-      saveTypes:keeper?{reflex:num(p.reflexSaves),dive:num(p.ballDiveSaves),parry:num(p.parrySaves),punch:num(p.punchSaves),cross:num(p.crossSaves)}:null};
+      saveTypes:keeper?{reflex:num(p.reflexSaves),dive:num(p.ballDiveSaves),parry:num(p.parrySaves),punch:num(p.punchSaves),cross:num(p.crossSaves)}:null,
+      // Defender clean sheets are also copied onto everyone by EA, so they only count for defenders.
+      cleanSheetDef:str(p.pos)==='defender'?(num(p.cleansheetsdef)==null?null:num(p.cleansheetsdef)!>0):null,
+      idleSeconds:num(p.realtimeidle),gameSeconds:num(p.realtimegame),archetype:num(p.archetypeid),
+      ...(()=>{const c=parseEvents(p);return {events:decodeEvents(c),eventsComplete:eventsComplete(c,num(p.passesmade))};})()};
   });
 }
 /** Goals RB Tiquicia scored that no human player is credited with (bot goals or own goals).
@@ -121,14 +126,16 @@ function indexMatches(d:DatabaseSync){
   if(!rows.length)return;
   const setSummary=d.prepare('UPDATE ea_club_matches SET result=?,goals_for=?,goals_against=?,opponent=?,dnf=?,other_goals=?,indexed=1 WHERE club_id=? AND match_id=?');
   const clear=d.prepare('DELETE FROM ea_club_match_players WHERE club_id=? AND match_id=?');
-  const addPlayer=d.prepare('INSERT OR REPLACE INTO ea_club_match_players(club_id,match_id,name,played_at,pos,rating,goals,assists,seconds,saves,goals_conceded,clean_sheet) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)');
+  const addPlayer=d.prepare('INSERT OR REPLACE INTO ea_club_match_players(club_id,match_id,name,played_at,pos,rating,goals,assists,seconds,saves,goals_conceded,clean_sheet,idle_seconds,game_seconds,archetype,clean_sheet_def,events_json,events_complete) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
   const own=!d.isTransaction;if(own)d.exec('BEGIN IMMEDIATE');
   try{
     for(const r of rows){
       const raw=obj(JSON.parse(r.raw_json)),s=summary(raw);
       setSummary.run(s.result,s.goalsFor,s.goalsAgainst,s.opponent,s.dnf?1:0,otherGoals(raw),EA_CLUB_ID,r.match_id);
       clear.run(EA_CLUB_ID,r.match_id);
-      for(const p of ownPlayers(raw))addPlayer.run(EA_CLUB_ID,r.match_id,p.name,r.played_at,p.pos,p.rating,p.goals,p.assists,p.seconds,p.saves,p.goalsConceded,p.cleanSheet==null?null:p.cleanSheet?1:0);
+      const b=(v:boolean|null)=>v==null?null:v?1:0;
+      for(const p of ownPlayers(raw))addPlayer.run(EA_CLUB_ID,r.match_id,p.name,r.played_at,p.pos,p.rating,p.goals,p.assists,p.seconds,p.saves,p.goalsConceded,b(p.cleanSheet),
+        p.idleSeconds,p.gameSeconds,p.archetype,b(p.cleanSheetDef),JSON.stringify(p.events),p.eventsComplete?1:0);
     }
     if(own)d.exec('COMMIT');
   }catch(e){if(own&&d.isTransaction)d.exec('ROLLBACK');throw e;}
@@ -155,8 +162,8 @@ function syncRoster(d:DatabaseSync,members:Raw[],hidden:Set<string>,at:string){
 }
 
 export type RefreshOptions={fetcher?:Fetcher;timeoutMs?:number;gapMs?:number;now?:()=>number;sleep?:(ms:number)=>Promise<void>};
-/** Organizer or the scheduled update only. Six requests, one at a time, at least a second apart.
- *  Saves only if the required five succeed; career stats are optional and keep their last copy. */
+/** Organizer or the scheduled update only. Eight requests, one at a time, at least a second apart.
+ *  Saves only if the required five succeed; the three extras are optional and keep their last copy. */
 export async function refreshEaClub(actor:Actor,options:RefreshOptions={}){
   if(!actor.isOwner)fail('Only the organizer can refresh EA stats.',403);
   const {fetcher=fetch,timeoutMs=TIMEOUT_MS,gapMs=GAP_MS,now=Date.now,sleep=(ms:number)=>new Promise<void>(r=>setTimeout(r,ms))}=options;
@@ -175,14 +182,21 @@ export async function refreshEaClub(actor:Actor,options:RefreshOptions={}){
     const members=await get('members/stats',{clubId:EA_CLUB_ID});
     const lists=[];for(const type of MATCH_TYPES)lists.push({type,list:await get('clubs/matches',{clubIds:EA_CLUB_ID,matchType:type,maxResultCount:'10'})});
     const data=validate(info,overall,members,lists);
-    let career:Raw[]|null=null,careerNote='';
-    try{const c=obj(await get('members/career/stats',{clubId:EA_CLUB_ID})).members;if(Array.isArray(c))career=c.map(obj).slice(0,60);else careerNote=' Career stats were not available, so the last saved copy was kept.';}
-    catch(e){if(!(e instanceof EaFetchError))throw e;careerNote=' Career stats were not available, so the last saved copy was kept.';}
+    // Optional extras: if one fails, everything else still saves and its last copy is kept.
+    const missing:string[]=[];
+    const optional=async<T,>(label:string,endpoint:string,params:Record<string,string>,pick:(x:unknown)=>T|null):Promise<T|null>=>{
+      try{const v=pick(await get(endpoint,params));if(v==null)missing.push(label);return v;}
+      catch(e){if(!(e instanceof EaFetchError))throw e;missing.push(label);return null;}
+    };
+    const career=await optional('career stats','members/career/stats',{clubId:EA_CLUB_ID},x=>{const c=obj(x).members;return Array.isArray(c)?c.map(obj).slice(0,60):null;});
+    const standing=await optional('division and points','currentSeasonLeaderboard/search',{clubName:str(data.info.name,80)},x=>Array.isArray(x)?(x.map(obj).find(r=>str(r.clubId)===EA_CLUB_ID)??null):null);
+    const trophies=await optional('playoff achievements','club/playoffAchievements',{clubId:EA_CLUB_ID},x=>Array.isArray(x)?x.map(obj).slice(0,50):null);
+    const careerNote=missing.length?` Not available this time: ${missing.join(', ')}; the last saved copy was kept.`:'';
     const at=new Date(now()).toISOString(),hidden=hiddenNames(d);let added=0;
     d.exec('BEGIN IMMEDIATE');
     try{
-      d.prepare('INSERT INTO ea_club_snapshots(club_id,info_json,overall_json,members_json,career_json,fetched_at,fetched_by) VALUES(?,?,?,?,?,?,?) ON CONFLICT(club_id) DO UPDATE SET info_json=excluded.info_json,overall_json=excluded.overall_json,members_json=excluded.members_json,career_json=COALESCE(excluded.career_json,ea_club_snapshots.career_json),fetched_at=excluded.fetched_at,fetched_by=excluded.fetched_by')
-        .run(EA_CLUB_ID,JSON.stringify(data.info),JSON.stringify(data.overall),JSON.stringify(data.members),career?JSON.stringify(career):null,at,actor.userId);
+      d.prepare('INSERT INTO ea_club_snapshots(club_id,info_json,overall_json,members_json,career_json,standing_json,trophies_json,fetched_at,fetched_by) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(club_id) DO UPDATE SET info_json=excluded.info_json,overall_json=excluded.overall_json,members_json=excluded.members_json,career_json=COALESCE(excluded.career_json,ea_club_snapshots.career_json),standing_json=COALESCE(excluded.standing_json,ea_club_snapshots.standing_json),trophies_json=COALESCE(excluded.trophies_json,ea_club_snapshots.trophies_json),fetched_at=excluded.fetched_at,fetched_by=excluded.fetched_by')
+        .run(EA_CLUB_ID,JSON.stringify(data.info),JSON.stringify(data.overall),JSON.stringify(data.members),career?JSON.stringify(career):null,standing?JSON.stringify(standing):null,trophies?JSON.stringify(trophies):null,at,actor.userId);
       // Every match is kept: EA only ever shares the newest 10 of each type.
       const upsert=d.prepare('INSERT INTO ea_club_matches(club_id,match_id,match_type,played_at,raw_json,first_seen_at) VALUES(?,?,?,?,?,?) ON CONFLICT(club_id,match_id) DO UPDATE SET raw_json=excluded.raw_json,indexed=0');
       for(const {type,raw} of data.matches)upsert.run(EA_CLUB_ID,str(raw.matchId,40),type,new Date(num(raw.timestamp)!*1000).toISOString(),JSON.stringify(raw),at);
@@ -250,15 +264,25 @@ export function setEaClubAuto(actor:Actor,raw:unknown){
 
 const HIDDEN='Hidden player';
 function hiddenNames(d:DatabaseSync){return new Set((d.prepare('SELECT name FROM ea_club_hidden_players').all() as {name:string}[]).map(r=>r.name.toLowerCase()));}
-type Names={hidden:Set<string>;owner:boolean};
+type Photo={id:string;version:number};
+type Names={hidden:Set<string>;owner:boolean;photos:Map<string,Photo>};
 /** Hidden names are replaced for members; the organizer still sees them, marked as hidden. */
-function nameOf(raw:string,names:Names){const hidden=names.hidden.has(raw.toLowerCase());return {name:hidden&&!names.owner?HIDDEN:raw,hidden:hidden&&names.owner};}
+function nameOf(raw:string,names:Names){
+  const hidden=names.hidden.has(raw.toLowerCase());
+  // A hidden player's photo is never shown to members either.
+  return {name:hidden&&!names.owner?HIDDEN:raw,hidden:hidden&&names.owner,photo:hidden&&!names.owner?null:names.photos.get(raw.toLowerCase())??null};
+}
+/** Roster photos, matched to EA players by gamertag. */
+function photoMap(d:DatabaseSync){
+  const rows=d.prepare("SELECT lower(p.gamertag) AS tag,p.id,ph.version FROM tiquicia_players p JOIN tiquicia_player_photos ph ON ph.player_id=p.id WHERE p.gamertag<>''").all() as {tag:string;id:string;version:number}[];
+  return new Map(rows.map(r=>[r.tag,{id:r.id,version:r.version}]));
+}
 
 function matchView(type:string,raw:Raw,names:Names){
   const s=summary(raw),agg=obj(raw.aggregate),{oppId}=sides(raw);
   const players=ownPlayers(raw).map(p=>({...nameOf(p.name,names),position:POSITIONS[p.pos]??p.pos,keeper:p.keeper,rating:p.rating,goals:p.goals,assists:p.assists,
     minutes:p.seconds==null?null:Math.round(p.seconds/60),shots:p.shots,passPct:pct(p.passesMade,p.passAttempts),tacklePct:pct(p.tacklesMade,p.tackleAttempts),
-    manOfTheMatch:p.manOfTheMatch,saves:p.saves,goalsConceded:p.goalsConceded,savePct:p.keeper?pct(p.saves,(p.saves??0)+(p.goalsConceded??0)):null,cleanSheet:p.cleanSheet,saveTypes:p.saveTypes}))
+    manOfTheMatch:p.manOfTheMatch,idleSeconds:p.idleSeconds,archetype:p.archetype,cleanSheetDef:p.cleanSheetDef,saves:p.saves,goalsConceded:p.goalsConceded,savePct:p.keeper?pct(p.saves,(p.saves??0)+(p.goalsConceded??0)):null,cleanSheet:p.cleanSheet,saveTypes:p.saveTypes}))
     .sort((a,b)=>(b.rating??-1)-(a.rating??-1));
   // EA's team totals add up the human players only; AI teammates (bots) are not in EA's data.
   return {matchId:str(raw.matchId,40),type:type==='friendlyMatch'?'Friendly':'League',playedAt:new Date(num(raw.timestamp)!*1000).toISOString(),
@@ -269,6 +293,10 @@ function matchView(type:string,raw:Raw,names:Names){
 export type EaHistoryType='all'|'league'|'friendly';
 export type EaReadQuery={type?:EaHistoryType;limit?:number};
 const TYPE_SQL:Record<EaHistoryType,string>={all:"match_type IN ('leagueMatch','friendlyMatch')",league:"match_type='leagueMatch'",friendly:"match_type='friendlyMatch'"};
+function mostCommon(values:(number|null)[]){
+  const c=new Map<number,number>();for(const v of values)if(v!=null)c.set(v,(c.get(v)??0)+1);
+  return c.size?[...c].sort((a,b)=>b[1]-a[1])[0][0]:null;
+}
 function topPosition(rows:{pos:string}[]){
   if(!rows.length)return null;
   const count=new Map<string,number>();for(const r of rows)count.set(r.pos,(count.get(r.pos)??0)+1);
@@ -283,10 +311,10 @@ export function readEaClub(actor:Actor,query:EaReadQuery={}){
   const enabled=s.enabled===1;
   const status=actor.isOwner?{lastAttemptAt:s.last_attempt_at,lastOutcome:s.last_outcome,lastHttpStatus:s.last_http_status,lastMessage:s.last_message,lastAttemptBy:s.last_attempt_by,autoEnabled:s.auto_enabled===1}:null;
   if(!enabled&&!actor.isOwner)return {enabled,canManage:false,status,data:null};
-  const snap=d.prepare('SELECT info_json,overall_json,members_json,career_json,fetched_at FROM ea_club_snapshots WHERE club_id=?').get(EA_CLUB_ID) as {info_json:string;overall_json:string;members_json:string;career_json:string|null;fetched_at:string}|undefined;
+  const snap=d.prepare('SELECT info_json,overall_json,members_json,career_json,standing_json,trophies_json,fetched_at FROM ea_club_snapshots WHERE club_id=?').get(EA_CLUB_ID) as {info_json:string;overall_json:string;members_json:string;career_json:string|null;standing_json:string|null;trophies_json:string|null;fetched_at:string}|undefined;
   if(!snap)return {enabled,canManage:actor.isOwner,status,data:null};
   indexMatches(d);
-  const names:Names={owner:actor.isOwner,hidden:hiddenNames(d)};
+  const names:Names={owner:actor.isOwner,hidden:hiddenNames(d),photos:photoMap(d)};
   const info=obj(JSON.parse(snap.info_json)),o=obj(JSON.parse(snap.overall_json)),members=(JSON.parse(snap.members_json) as unknown[]).map(obj);
   const career=new Map((snap.career_json?(JSON.parse(snap.career_json) as unknown[]).map(obj):[]).map(c=>[str(c.name,40).toLowerCase(),c]));
 
@@ -305,15 +333,23 @@ export function readEaClub(actor:Actor,query:EaReadQuery={}){
 
   // Per-player numbers over saved matches: each player's own pro character only.
   const recentIds=new Set((d.prepare("SELECT match_id FROM ea_club_matches WHERE club_id=? ORDER BY played_at DESC LIMIT 10").all(EA_CLUB_ID) as {match_id:string}[]).map(r=>r.match_id));
-  const pRows=d.prepare('SELECT match_id,name,played_at,pos,rating,goals,assists,seconds,saves,goals_conceded,clean_sheet FROM ea_club_match_players WHERE club_id=? ORDER BY played_at').all(EA_CLUB_ID) as {match_id:string;name:string;played_at:string;pos:string;rating:number|null;goals:number|null;assists:number|null;seconds:number|null;saves:number|null;goals_conceded:number|null;clean_sheet:number|null}[];
+  const pRows=d.prepare('SELECT match_id,name,played_at,pos,rating,goals,assists,seconds,saves,goals_conceded,clean_sheet,idle_seconds,game_seconds,archetype,clean_sheet_def,events_json,events_complete FROM ea_club_match_players WHERE club_id=? ORDER BY played_at').all(EA_CLUB_ID) as {match_id:string;name:string;played_at:string;pos:string;rating:number|null;goals:number|null;assists:number|null;seconds:number|null;saves:number|null;goals_conceded:number|null;clean_sheet:number|null;idle_seconds:number|null;game_seconds:number|null;archetype:number|null;clean_sheet_def:number|null;events_json:string|null;events_complete:number|null}[];
   const byPlayer=new Map<string,typeof pRows>();for(const r of pRows){const k=r.name.toLowerCase();if(!byPlayer.has(k))byPlayer.set(k,[]);byPlayer.get(k)!.push(r);}
   const sum=(rows:typeof pRows,f:(r:typeof pRows[number])=>number|null)=>rows.reduce((a,r)=>a+(f(r)??0),0);
   const form=[...byPlayer.values()].map(rows=>{
     const seconds=sum(rows,r=>r.seconds),ga=sum(rows,r=>r.goals)+sum(rows,r=>r.assists),rated=rows.filter(r=>r.rating!=null);
     return {...nameOf(rows[0].name,names),matches:rows.length,minutes:Math.round(seconds/60),goals:sum(rows,r=>r.goals),assists:sum(rows,r=>r.assists),
       gaPer90:seconds>=5400?round1(ga/seconds*5400):null,averageRating:rated.length?round1(rated.reduce((a,r)=>a+r.rating!,0)/rated.length):null,
-      ratingTrend:rated.slice(-10).map(r=>r.rating!),mostPlayedLast10:topPosition(rows.filter(r=>recentIds.has(r.match_id))),mostPlayedAll:topPosition(rows)};
+      ratingTrend:rated.slice(-10).map(r=>r.rating!),mostPlayedLast10:topPosition(rows.filter(r=>recentIds.has(r.match_id))),mostPlayedAll:topPosition(rows),
+      idleSeconds:sum(rows,r=>r.idle_seconds),idlePct:(()=>{const g=sum(rows,r=>r.game_seconds);return g?round1(sum(rows,r=>r.idle_seconds)/g*100):null;})(),
+      archetype:mostCommon(rows.map(r=>r.archetype)),defenderCleanSheets:rows.filter(r=>r.clean_sheet_def===1).length};
   }).sort((a,b)=>b.matches-a.matches||a.name.localeCompare(b.name));
+  // Estimated stats: summed over each player's complete rows only.
+  const estimates=[...byPlayer.values()].map(rows=>{
+    const ok=rows.filter(r=>r.events_complete===1&&r.events_json),totals=Object.fromEntries(EVENT_KEYS.map(k=>[k,0]));
+    for(const r of ok){const e=JSON.parse(r.events_json!) as Record<string,number>;for(const k of EVENT_KEYS)totals[k]+=Number(e[k])||0;}
+    return {...nameOf(rows[0].name,names),rowsUsed:ok.length,rowsTotal:rows.length,minutes:Math.round(sum(ok,r=>r.seconds)/60),totals};
+  }).filter(e=>e.rowsTotal>0).sort((a,b)=>b.rowsUsed-a.rowsUsed||a.name.localeCompare(b.name));
   const keepers=[...byPlayer.values()].map(rows=>rows.filter(r=>r.pos==='goalkeeper')).filter(rows=>rows.length).map(rows=>{
     const saves=sum(rows,r=>r.saves),conceded=sum(rows,r=>r.goals_conceded);
     return {...nameOf(rows[0].name,names),matches:rows.length,saves,goalsConceded:conceded,savePct:pct(saves,saves+conceded),cleanSheets:rows.filter(r=>r.clean_sheet===1).length};
@@ -324,7 +360,11 @@ export function readEaClub(actor:Actor,query:EaReadQuery={}){
   const saved=d.prepare('SELECT count(*) AS n,min(played_at) AS since FROM ea_club_matches WHERE club_id=?').get(EA_CLUB_ID) as {n:number;since:string|null};
   const games=num(o.gamesPlayed);
   return {enabled,canManage:actor.isOwner,status,data:{
-    fetchedAt:snap.fetched_at,savedMatches:saved.n,savedSince:saved.since,otherNames,history,form,keepers,hasCareer:career.size>0,
+    fetchedAt:snap.fetched_at,savedMatches:saved.n,savedSince:saved.since,otherNames,history,form,keepers,estimates,hasCareer:career.size>0,
+    standing:(()=>{if(!snap.standing_json)return null;const t=obj(JSON.parse(snap.standing_json));return {currentDivision:num(t.currentDivision),points:num(t.points),reputationTier:num(t.reputationtier),
+      games:num(t.gamesPlayed),wins:num(t.wins),draws:num(t.ties),losses:num(t.losses),goalsFor:num(t.goals),goalsAgainst:num(t.goalsAgainst),cleanSheets:num(t.cleanSheets)};})(),
+    // EA has never been seen to send a populated playoff list, so items are shown field by field as sent.
+    trophies:snap.trophies_json==null?null:(JSON.parse(snap.trophies_json) as unknown[]).map(obj).map(t=>Object.entries(t).filter(([,v])=>typeof v==='string'||typeof v==='number').slice(0,12).map(([k,v])=>[str(k,40),str(v,80)] as [string,string])),
     club:{name:str(info.name)||'RB Tiquicia',stadium:str(obj(info.customKit).stadName),skillRating:num(o.skillRating),bestDivision:num(o.bestDivision),
       games,wins:num(o.wins),draws:num(o.ties),losses:num(o.losses),goalsFor:num(o.goals),goalsAgainst:num(o.goalsAgainst),
       goalsPerGame:games&&num(o.goals)!=null?round1(num(o.goals)!/games):null,concededPerGame:games&&num(o.goalsAgainst)!=null?round1(num(o.goalsAgainst)!/games):null,
@@ -334,7 +374,7 @@ export function readEaClub(actor:Actor,query:EaReadQuery={}){
       return {...n,proName:!names.owner&&names.hidden.has(str(m.name,40).toLowerCase())?'':str(m.proName,40),position:POSITIONS[str(m.favoritePosition)]??'',overall:num(m.proOverall),
         games:num(m.gamesPlayed),goals:num(m.goals),assists:num(m.assists),averageRating:num(m.ratingAve),manOfTheMatch:num(m.manOfTheMatch),
         passPct:num(m.passSuccessRate),tacklePct:num(m.tackleSuccessRate),shotPct:num(m.shotSuccessRate),passes:num(m.passesMade),tackles:num(m.tacklesMade),
-        winRate:num(m.winRate),redCards:num(m.redCards),cleanSheetsGK:num(m.cleanSheetsGK),
+        winRate:num(m.winRate),redCards:num(m.redCards),cleanSheetsGK:num(m.cleanSheetsGK),cleanSheetsDef:num(m.cleanSheetsDef),
         career:c?{games:num(c.gamesPlayed),goals:num(c.goals),assists:num(c.assists),averageRating:num(c.ratingAve),manOfTheMatch:num(c.manOfTheMatch)}:null};
     }).sort((a,b)=>(b.games??0)-(a.games??0)||a.name.localeCompare(b.name)),
   }};

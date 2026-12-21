@@ -49,3 +49,14 @@
 .tq-ea-subhead{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}.tq-ea-subhead h3{margin:4px 0}.tq-ea-subhead .tq-ea-filters{margin:0}
 .tq-ea-trend{vertical-align:middle;color:#2f5fa7}
 html[data-theme="dark"] .tq-ea-trend{color:#7aa7ec}
+/* v5: photos, trophies, estimates */
+.tq-face{position:relative;width:40px;height:40px;flex:none}
+.tq-face img,.tq-face .tq-initials{width:40px;height:40px;border-radius:50%;object-fit:cover;display:grid;place-items:center;font-weight:800;font-size:.8rem;background:rgba(128,128,128,.2)}
+.tq-badge{position:absolute;right:-4px;bottom:-4px;min-width:18px;height:18px;padding:0 4px;border-radius:9px;background:#2f5fa7;color:#fff;font-size:.66rem;font-weight:800;display:grid;place-items:center;box-shadow:0 0 0 2px var(--panel,#fff)}
+.tq-ea-who{display:inline-flex;align-items:center;gap:8px}.tq-ea-who>span:last-child{display:grid}
+.tq-ea-face{border-radius:50%;overflow:hidden;flex:none;display:grid;place-items:center;font-size:.62rem;font-weight:800;background:rgba(128,128,128,.2)}
+.tq-ea-face img{width:100%;height:100%;object-fit:cover}
+.tq-ea-icon{vertical-align:-2px}
+.tq-ea-trophies{list-style:none;padding:0;margin:8px 0;display:grid;gap:6px}.tq-ea-trophies li{display:flex;flex-wrap:wrap;gap:4px 12px;padding:8px 12px;border-radius:10px;background:rgba(128,128,128,.08)}
+.tq-ea-trophies small{opacity:.65}
+.tq-ea-est{font-size:.66rem;font-weight:800;text-transform:uppercase;letter-spacing:.05em;padding:2px 7px;border-radius:99px;background:#bd8a28;color:#fff;vertical-align:2px}

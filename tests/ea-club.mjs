@@ -17,11 +17,12 @@ db.exec("INSERT INTO fixtures(id,tournament_id,home,away,stage,matchday,status) 
 db.exec("INSERT INTO tiquicia_players(id,name,position,gamertag,shirt_number,created_by,created_at) VALUES('r1','Captain','ST','GamerTwo',9,'owner','now')");
 const owner={userId:'owner',isOwner:true},member={userId:'m',isOwner:false};
 // Fingerprint every table that is not ours (the roster is checked separately), to prove nothing else changes.
-const others=()=>{const h=createHash('sha256');for(const {name} of db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'ea_club_%' AND name<>'tiquicia_players' ORDER BY name").all())h.update(name+JSON.stringify(db.prepare(`SELECT * FROM "${name}"`).all()));return h.digest('hex');};
+const others=()=>{const h=createHash('sha256');for(const {name} of db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'ea_club_%' AND name NOT IN ('tiquicia_players','tiquicia_player_photos') ORDER BY name").all())h.update(name+JSON.stringify(db.prepare(`SELECT * FROM "${name}"`).all()));return h.digest('hex');};
 const before=others();
 
 const club=(goals,against,extra={})=>({goals:String(goals),goalsAgainst:String(against),wins:'0',losses:'0',ties:'0',winnerByDnf:'0',...extra});
-const outfield=(name,extra={})=>({playername:name,pos:'forward',rating:'8.4',goals:'2',assists:'1',shots:'4',passesmade:'9',passattempts:'10',tacklesmade:'1',tackleattempts:'4',mom:'1',secondsPlayed:'5400',goalsconceded:'3',cleansheetsany:'0',saves:'0',...extra});
+const outfield=(name,extra={})=>({playername:name,pos:'forward',rating:'8.4',goals:'2',assists:'1',shots:'4',passesmade:'9',passattempts:'10',tacklesmade:'1',tackleattempts:'4',mom:'1',secondsPlayed:'5400',goalsconceded:'3',cleansheetsany:'0',cleansheetsdef:'1',saves:'0',
+  realtimeidle:'6',realtimegame:'900',archetypeid:'11',match_event_aggregate_0:'215:8,30:3,6:2',match_event_aggregate_1:'109:1,bad,4:x',...extra});
 const keeper=(name,saves,conceded,cs)=>({playername:name,pos:'goalkeeper',rating:'7.0',goals:'0',assists:'0',secondsPlayed:'5400',saves:String(saves),goalsconceded:String(conceded),cleansheetsgk:cs?'1':'0',reflexSaves:'2',ballDiveSaves:'1'});
 const match=(id,t,us,them,oppName='Rivals FC',players={'1':outfield('Tiquicia One')})=>({matchId:id,timestamp:t,
   clubs:{[EA_CLUB_ID]:{...us,details:{name:'RB Tiquicia'}},'999':{...them,details:{name:oppName}}},
@@ -30,8 +31,9 @@ const match=(id,t,us,them,oppName='Rivals FC',players={'1':outfield('Tiquicia On
 let league=[match('m1',1797600000,club(3,1,{wins:'1'}),club(1,3),'Rivals FC',{'1':outfield('Tiquicia One'),'3':keeper('Keeper Kev',4,1,false)}),
   match('m2',1797500000,club(2,2,{ties:'1'}),club(2,2),'Rivals FC',{'1':outfield('Tiquicia One',{pos:'midfielder'}),'3':keeper('Keeper Kev',3,0,true)})];
 let friendly=[match('m3',1797700000,club(1,0),club(0,1),'<script>x</script>'),match('m4',1797400000,club(0,2),club(2,0,{winnerByDnf:'1'})),
-  match('m6',1797300000,{wins:'0',losses:'0',ties:'0'},{}),match('m7',1797200000,{ties:'1'},{ties:'1'},'Old Club',{'9':outfield('Former Fred')})];
+  match('m6',1797300000,{wins:'0',losses:'0',ties:'0'},{}),match('m7',1797200000,{ties:'1'},{ties:'1'},'Old Club',{'9':outfield('Former Fred',{pos:'defender',passesmade:'30',match_event_aggregate_0:'215:2'})})];
 let plan={},career=true;const calls=[];
+let trophies=[];
 const answer={
   'clubs/info':()=>({[EA_CLUB_ID]:{name:'RB Tiquicia',clubId:Number(EA_CLUB_ID),customKit:{stadName:'Estadio de nive'}}}),
   'clubs/overallStats':()=>[{clubId:EA_CLUB_ID,gamesPlayed:'279',wins:'135',ties:'36',losses:'108',goals:'938',goalsAgainst:'871',skillRating:'1950',wstreak:'0',unbeatenstreak:'4',bestDivision:'2',promotions:'3',relegations:'1'}],
@@ -42,6 +44,8 @@ const answer={
     {name:'NewKid',proName:'Captain',favoritePosition:'midfielder',gamesPlayed:'1'}]}),
   'members/career/stats':()=>({members:[{name:'GamerOne',gamesPlayed:'200',goals:'150',assists:'90',ratingAve:'7.5',manOfTheMatch:'40'}]}),
   'clubs/matches':u=>u.searchParams.get('matchType')==='leagueMatch'?league:friendly,
+  'currentSeasonLeaderboard/search':u=>{assert.equal(u.searchParams.get('clubName'),'RB Tiquicia');return [{clubId:'777',points:'99'},{clubId:EA_CLUB_ID,points:'42',currentDivision:'3',reputationtier:'2',gamesPlayed:'16',wins:'9',ties:'2',losses:'5',goals:'40',goalsAgainst:'30',cleanSheets:'4'}];},
+  'club/playoffAchievements':()=>trophies,
 };
 const fetcher=async(url,init)=>{
   const u=new URL(url);const ep=u.pathname.replace('/api/fc/','');calls.push(ep);
@@ -72,10 +76,12 @@ assert.equal(calls.length,0);
 
 // Successful refresh: six requests, one at a time, a second apart.
 let v=await refreshEaClub(owner,opts());
-assert.deepEqual(calls,['clubs/info','clubs/overallStats','members/stats','clubs/matches','clubs/matches','members/career/stats']);
-assert.deepEqual(gaps,[1000,1000,1000,1000,1000]);
+assert.deepEqual(calls,['clubs/info','clubs/overallStats','members/stats','clubs/matches','clubs/matches','members/career/stats','currentSeasonLeaderboard/search','club/playoffAchievements']);
+assert.deepEqual(gaps,[1000,1000,1000,1000,1000,1000,1000]);
 assert.equal(v.status.lastOutcome,'success');assert.equal(v.status.lastAttemptBy,'manual');assert.equal(v.enabled,false);
 let d=v.data;
+assert.deepEqual(d.standing,{currentDivision:3,points:42,reputationTier:2,games:16,wins:9,draws:2,losses:5,goalsFor:40,goalsAgainst:30,cleanSheets:4});
+assert.deepEqual(d.trophies,[]);
 assert.equal(d.club.wins,135);assert.equal(d.club.goalsPerGame,3.4);assert.equal(d.club.concededPerGame,3.1);assert.equal(d.club.promotions,3);
 
 // History: newest first, results never guessed from missing scores, team totals kept separate.
@@ -99,15 +105,22 @@ assert.equal(readEaClub(owner,{type:'nonsense',limit:-5}).data.history.items.len
 // Per player: each pro character's own numbers only. Goals conceded and clean sheets
 // that EA copies onto every player only count for the player who was in goal.
 const one=d.history.items[1].players.find(p=>p.name==='Tiquicia One');
+assert.equal(one.idleSeconds,6);assert.equal(one.archetype,11);assert.equal(one.cleanSheetDef,null);// a forward never gets a defender clean sheet
 assert.equal(one.saves,null);assert.equal(one.goalsConceded,null);assert.equal(one.cleanSheet,null);assert.equal(one.minutes,90);assert.equal(one.passPct,90);
 const kev=d.history.items[1].players.find(p=>p.name==='Keeper Kev');
 assert.equal(kev.keeper,true);assert.equal(kev.saves,4);assert.equal(kev.goalsConceded,1);assert.equal(kev.savePct,80);assert.equal(kev.cleanSheet,false);assert.equal(kev.saveTypes.reflex,2);
-assert.deepEqual(d.keepers.map(k=>({...k})),[{name:'Keeper Kev',hidden:false,matches:2,saves:7,goalsConceded:1,savePct:88,cleanSheets:1}]);
+assert.deepEqual(d.keepers.map(k=>({...k})),[{name:'Keeper Kev',hidden:false,photo:null,matches:2,saves:7,goalsConceded:1,savePct:88,cleanSheets:1}]);
 const formOne=d.form.find(p=>p.name==='Tiquicia One');
 // In m1, m2 (as a midfielder), m3, m4 and m6; m7 was played by a former player instead.
 assert.equal(formOne.matches,5);assert.equal(formOne.minutes,450);assert.equal(formOne.goals,10);assert.equal(formOne.gaPer90,3);assert.equal(formOne.averageRating,8.4);
 assert.deepEqual(formOne.mostPlayedAll,{position:'FWD',count:4,of:5});assert.deepEqual(formOne.mostPlayedLast10,{position:'FWD',count:4,of:5});
 assert.equal(d.form.find(p=>p.name==='Former Fred').matches,1);
+assert.equal(d.form.find(p=>p.name==='Former Fred').defenderCleanSheets,1);
+assert.deepEqual([d.estimates.find(e=>e.name==='Former Fred').rowsUsed,d.estimates.find(e=>e.name==='Former Fred').rowsTotal],[0,1]);
+assert.equal(formOne.idleSeconds,30);assert.equal(formOne.idlePct,0.7);assert.equal(formOne.archetype,11);assert.equal(formOne.defenderCleanSheets,0);
+// Estimates: decoded from events; bad pairs ignored; incomplete rows left out.
+const est=d.estimates.find(e=>e.name==='Tiquicia One');
+assert.equal(est.rowsUsed,5);assert.equal(est.totals.passFwd,15);assert.equal(est.totals.interceptions,10);assert.equal(est.totals.wonMid,5);assert.equal(est.totals.fouled,0);
 
 // Squad with season and career; missing values stay "No data".
 const g1=d.squad.find(p=>p.name==='GamerOne');
@@ -124,6 +137,10 @@ assert.match(v.status.lastMessage,/Added 3 new players to the roster/);
 db.prepare("UPDATE tiquicia_players SET shirt_number=10 WHERE gamertag='GamerOne'").run();
 db.prepare("DELETE FROM tiquicia_players WHERE gamertag='NewKid'").run();
 
+// Photos: matched by gamertag; members never get a hidden player's photo.
+const one_id=db.prepare("SELECT id FROM tiquicia_players WHERE gamertag='GamerOne'").get().id;
+db.prepare("INSERT INTO tiquicia_player_photos(player_id,mime,data,width,height,version,updated_at) VALUES(?,?,?,64,64,3,'now')").run(one_id,'image/jpeg',new Uint8Array(100));
+assert.deepEqual(readEaClub(owner).data.squad.find(p=>p.name==='GamerOne').photo,{id:one_id,version:3});
 // Members: hidden until switched on; then see data, never organizer status or the former-players list.
 assert.equal(readEaClub(member).data,null);
 setEaClubEnabled(owner,{enabled:true});
@@ -136,6 +153,10 @@ const hm=JSON.stringify(readEaClub(member));
 assert.ok(!hm.includes('Keeper Kev')&&!hm.includes('Kev"')&&!hm.includes('Former Fred'),'hidden names never reach members');
 assert.equal(readEaClub(member).data.keepers[0].name,'Hidden player');assert.equal(readEaClub(member).data.keepers[0].hidden,false);// members don't see the hidden marker
 assert.equal(readEaClub(owner).data.keepers[0].hidden,true);
+setEaClubPlayerHidden(owner,{name:'GamerOne',hidden:true});
+assert.equal(readEaClub(member).data.squad.find(p=>p.name==='Hidden player'&&p.games===28).photo,null);
+assert.deepEqual(readEaClub(owner).data.squad.find(p=>p.name==='GamerOne').photo,{id:one_id,version:3});
+setEaClubPlayerHidden(owner,{name:'GamerOne',hidden:false});
 
 // Second refresh: no duplicate matches, kept history grows, roster edits and removals respected, hidden names not imported.
 later();calls.length=0;
@@ -147,6 +168,9 @@ assert.equal(v.data.savedMatches,7);assert.equal(db.prepare('SELECT count(*) n F
 assert.deepEqual(roster().map(r=>[r.gamertag,r.shirt_number]),[['GamerTwo',9],['Keeper Kev',null],['Late Larry',null],['GamerOne',10]]);
 assert.match(v.status.lastMessage,/Added 1 new player to the roster/);
 
+// Trophies: shown field by field as EA sends them.
+later();trophies=[{seasonId:'3',division:'2',title:'Champions',nested:{x:1}}];await refreshEaClub(owner,opts());
+assert.deepEqual(readEaClub(owner).data.trophies,[[['seasonId','3'],['division','2'],['title','Champions']]]);
 // No match limit: 250 extra matches are all kept.
 later();const many=[];for(let i=0;i<250;i++)many.push(match('x'+i,1790000000+i*100,club(1,0),club(0,1)));
 const saveLeague=league;league=many;await refreshEaClub(owner,opts());league=saveLeague;
@@ -154,7 +178,7 @@ assert.equal(db.prepare('SELECT count(*) n FROM ea_club_matches').get().n,257);
 
 // Career is optional: if EA refuses it, everything else still saves and the last career copy is kept.
 later();career=false;v=await refreshEaClub(owner,opts());career=true;
-assert.equal(v.status.lastOutcome,'success');assert.match(v.status.lastMessage,/Career stats were not available/);assert.equal(v.data.hasCareer,true);
+assert.equal(v.status.lastOutcome,'success');assert.match(v.status.lastMessage,/Not available this time: career stats/);assert.equal(v.data.hasCareer,true);
 
 // Cooldown.
 calls.length=0;await assert.rejects(refreshEaClub(owner,opts()),/Try again in 60 seconds/);assert.equal(calls.length,0);
@@ -180,9 +204,9 @@ assert.equal(eaAutoSlot(Date.parse('2026-07-01T07:59:00Z')),'2026-06-30T16');
 
 // Scheduled run: once per slot, one retry an hour later, then it waits for the next slot.
 clock=Date.parse('2026-12-21T09:05:00Z');calls.length=0;
-assert.equal(await runScheduledEaRefresh(opts()),'refreshed');assert.equal(calls.length,6);
+assert.equal(await runScheduledEaRefresh(opts()),'refreshed');assert.equal(calls.length,8);
 assert.equal(readEaClub(owner).status.lastAttemptBy,'auto');
-later(5*60_000);assert.equal(await runScheduledEaRefresh(opts()),'done');assert.equal(calls.length,6);
+later(5*60_000);assert.equal(await runScheduledEaRefresh(opts()),'done');assert.equal(calls.length,8);
 clock=Date.parse('2026-12-21T21:01:00Z');plan={'clubs/info':503};
 assert.equal(await runScheduledEaRefresh(opts()),'retry_later');
 later(30*60_000);assert.equal(await runScheduledEaRefresh(opts()),'waiting');
@@ -192,7 +216,7 @@ later(10*60_000);assert.equal(await runScheduledEaRefresh(opts()),'done');plan={
 setEaClubAuto(owner,{enabled:false});clock=Date.parse('2026-12-22T09:05:00Z');assert.equal(await runScheduledEaRefresh(opts()),'off');
 setEaClubAuto(owner,{enabled:true});setEaClubEnabled(owner,{enabled:false});assert.equal(await runScheduledEaRefresh(opts()),'off');
 
-assert.equal(others(),before,'no table outside ea_club_* and the roster changed');
+assert.equal(others(),before,'no table outside ea_club_*, the roster and roster photos changed');
 assert.equal(db.prepare("SELECT status FROM fixtures WHERE id='f'").get().status,'finalized');
 clearInterval(keepAlive);
 console.log('EA club stats: all cases passed.');
