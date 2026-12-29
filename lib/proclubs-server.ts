@@ -43,7 +43,8 @@ export function proclubsState(tid:string,user:Actor){
   const tags=new Map<string,{gamertag:string;matches:number}>();
   for(const m of matches){const k=m.gamertag.toLowerCase(),t=tags.get(k)??{gamertag:m.gamertag,matches:0};t.matches++;tags.set(k,t);}
   for(const k of links.keys())if(!tags.has(k))tags.set(k,{gamertag:k,matches:0});
-  return {startedAt,cap:PROCLUBS_CAP,matchCount:new Set(matches.map(m=>m.matchId)).size,
+  const claims=rows<{gamertag:string;player_id:string;name:string}>('SELECT c.gamertag,c.player_id,p.name FROM proclubs_claims c JOIN community_players p ON p.id=c.player_id WHERE c.owner_id=? ORDER BY c.claimed_at',owner).map(c=>({gamertag:c.gamertag,playerId:c.player_id,playerName:c.name}));
+  return {startedAt,cap:PROCLUBS_CAP,claims,matchCount:new Set(matches.map(m=>m.matchId)).size,
     gamertags:[...tags.entries()].sort((a,b)=>a[0].localeCompare(b[0])).map(([k,t])=>({...t,playerId:links.get(k)??null,counted:counted.get(k)??0,bonus:bonus.get(k)??0}))};
 }
 
@@ -65,8 +66,19 @@ export function importProclubs(tid:string,user:Actor,input:unknown){
       const res=insert.run(owner,m.matchId,p.gamertag,new Date(m.playedAt).toISOString(),m.result,p.rating,p.goals,p.assists,p.mom?1:0,p.secondsPlayed,stamp);
       if(Number(res.changes)>0)added++;else skipped++;
     }
-    audit(tid,user,'proclubs-import',null,{matches:data.matches.length,added,skipped});
-    return {ok:true,matches:data.matches.length,added,skipped};
+    // Gamertags that exactly match one site player's name (ignoring case) are linked automatically; existing links are never changed.
+    let autoLinked=0;
+    const people=rows<{id:string;name:string}>('SELECT id,name FROM community_players WHERE owner_id=?',owner);
+    for(const tag of new Set(data.matches.flatMap(m=>m.players.map(p=>p.gamertag)))){
+      if(one('SELECT 1 FROM proclubs_links WHERE owner_id=? AND gamertag=?',owner,tag))continue;
+      const hits=people.filter(p=>p.name.trim().toLowerCase()===tag.toLowerCase());
+      if(hits.length===1){db().prepare('INSERT INTO proclubs_links(owner_id,gamertag,player_id) VALUES(?,?,?)').run(owner,tag,hits[0].id);autoLinked++;}
+    }
+    // The first upload switches the bonus on from now, so earlier matches never change anyone's Elo. Turn it off in the panel any time.
+    let turnedOn=false;
+    if(!one('SELECT 1 FROM proclubs_start WHERE owner_id=?',owner)){db().prepare('INSERT INTO proclubs_start(owner_id,started_at) VALUES(?,?)').run(owner,stamp);turnedOn=true;}
+    audit(tid,user,'proclubs-import',null,{matches:data.matches.length,added,skipped,autoLinked,turnedOn});
+    return {ok:true,matches:data.matches.length,added,skipped,autoLinked,turnedOn};
   });
 }
 
@@ -79,6 +91,7 @@ export function linkGamertag(tid:string,user:Actor,input:unknown){
       if(!one('SELECT 1 FROM community_players WHERE id=? AND owner_id=?',data.playerId,owner))fail('Unknown player.');
       db().prepare('INSERT INTO proclubs_links(owner_id,gamertag,player_id) VALUES(?,?,?) ON CONFLICT(owner_id,gamertag) DO UPDATE SET player_id=excluded.player_id').run(owner,data.gamertag,data.playerId);
     }
+    db().prepare('DELETE FROM proclubs_claims WHERE owner_id=? AND gamertag=?').run(owner,data.gamertag);
     audit(tid,user,'proclubs-link',before,data);
     return {ok:true};
   });
@@ -94,4 +107,17 @@ export function setProclubsStart(tid:string,user:Actor,input:unknown){
     audit(tid,user,'proclubs-start',before,data);
     return {ok:true};
   });
+}
+
+/**
+ * Called by the account-creation / join code with ids it already trusts (not from a raw request body).
+ * Saves the player's own gamertag as a pending claim; the organizer approves it in the Pro Clubs panel.
+ */
+export function claimGamertag(ownerId:string,playerId:string,gamertag:unknown){
+  const tag=z.string().trim().min(1).max(60).safeParse(gamertag);
+  if(!tag.success)return {ok:false as const};
+  if(!one('SELECT 1 FROM community_players WHERE id=? AND owner_id=?',playerId,ownerId))return {ok:false as const};
+  if(one('SELECT 1 FROM proclubs_links WHERE owner_id=? AND gamertag=?',ownerId,tag.data))return {ok:false as const,taken:true};
+  db().prepare('INSERT INTO proclubs_claims(owner_id,gamertag,player_id,claimed_at) VALUES(?,?,?,?) ON CONFLICT(owner_id,gamertag) DO UPDATE SET player_id=excluded.player_id,claimed_at=excluded.claimed_at').run(ownerId,tag.data,playerId,new Date().toISOString());
+  return {ok:true as const};
 }
