@@ -20,7 +20,7 @@ export function ProClubsPanel({tid,players,onChanged}:{tid:string;players:{id:st
   async function upload(file:File|undefined){
     if(!file)return;
     let json:unknown;try{json=JSON.parse(await file.text());}catch{setError('That file is not valid JSON.');return;}
-    await run('import',json,r=>`Imported ${r.matches} matches: ${r.added} new player rows, ${r.skipped} already stored. ${r.autoLinked} gamertags linked automatically.${r.turnedOn?' The bonus is now on: only matches from now on count.':''}`);
+    await run('import',json,r=>`Imported ${r.matches} matches: ${r.added} new player rows, ${r.skipped} already stored. ${Number(r.autoLinked)+Number(r.fileLinked)} gamertags linked automatically.${(r.unknownNames as string[]).length?` No single player found named: ${(r.unknownNames as string[]).join(', ')}.`:''}${r.turnedOn?' The bonus is now on: only matches from now on count.':''}`);
   }
   if(!state)return error?<p className="inline-error" role="alert">{error}</p>:null;
   const on=!!state.startedAt;

@@ -1,6 +1,7 @@
 import type {DatabaseSync,SQLInputValue} from 'node:sqlite';
 import {database} from '@/scripts/local-store.mjs';
 import {z} from 'zod';
+import {timingSafeEqual} from 'node:crypto';
 import {CompetitionError} from './competition-server';
 import {proclubsAdjustments as compute,PROCLUBS_CAP,type EloAdjustment,type ProRow} from './proclubs-score';
 
@@ -48,37 +49,66 @@ export function proclubsState(tid:string,user:Actor){
     gamertags:[...tags.entries()].sort((a,b)=>a[0].localeCompare(b[0])).map(([k,t])=>({...t,playerId:links.get(k)??null,counted:counted.get(k)??0,bonus:bonus.get(k)??0}))};
 }
 
-const ImportFile=z.object({version:z.literal(1),matches:z.array(z.object({
+const ImportFile=z.object({version:z.literal(1),links:z.record(z.string().trim().min(1).max(80)).optional(),matches:z.array(z.object({
   matchId:z.string().min(1).max(40),
   playedAt:z.string().refine(v=>!Number.isNaN(Date.parse(v)),'Bad match date.'),
   result:z.enum(['W','D','L']),
   players:z.array(z.object({gamertag:z.string().trim().min(1).max(60),rating:z.number().min(0).max(10),goals:z.number().int().min(0).max(99),assists:z.number().int().min(0).max(99),mom:z.boolean(),secondsPlayed:z.number().int().min(0).max(20000)})).max(11)
 })).max(2000)});
 
-/** Safe to upload the same or an overlapping export again: rows already stored are kept and skipped. */
+/** Shared by the organizer's file upload and the automatic push. Safe to repeat: rows already stored are kept and skipped. */
+function applyImport(owner:string,data:z.infer<typeof ImportFile>){
+  const stamp=new Date().toISOString();
+  const insert=db().prepare('INSERT OR IGNORE INTO proclubs_matches(owner_id,match_id,gamertag,played_at,result,rating,goals,assists,mom,seconds_played,imported_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)');
+  let added=0,skipped=0;
+  for(const m of data.matches)for(const p of m.players){
+    const res=insert.run(owner,m.matchId,p.gamertag,new Date(m.playedAt).toISOString(),m.result,p.rating,p.goals,p.assists,p.mom?1:0,p.secondsPlayed,stamp);
+    if(Number(res.changes)>0)added++;else skipped++;
+  }
+  // Optional "links" say gamertag -> the player's name on the site, e.g. {"Deuxbleshake":"Jorge"}.
+  let fileLinked=0;const unknownNames:string[]=[];
+  const people=rows<{id:string;name:string}>('SELECT id,name FROM community_players WHERE owner_id=?',owner);
+  for(const [tag,name] of Object.entries(data.links??{})){
+    const hits=people.filter(p=>p.name.trim().toLowerCase()===name.toLowerCase());
+    if(hits.length!==1){unknownNames.push(name);continue;}
+    db().prepare('INSERT INTO proclubs_links(owner_id,gamertag,player_id) VALUES(?,?,?) ON CONFLICT(owner_id,gamertag) DO UPDATE SET player_id=excluded.player_id').run(owner,tag,hits[0].id);
+    db().prepare('DELETE FROM proclubs_claims WHERE owner_id=? AND gamertag=?').run(owner,tag);fileLinked++;
+  }
+  // Gamertags that exactly match one site player's name (ignoring case) are linked automatically; existing links are never changed.
+  let autoLinked=0;
+  for(const tag of new Set(data.matches.flatMap(m=>m.players.map(p=>p.gamertag)))){
+    if(one('SELECT 1 FROM proclubs_links WHERE owner_id=? AND gamertag=?',owner,tag))continue;
+    const hits=people.filter(p=>p.name.trim().toLowerCase()===tag.toLowerCase());
+    if(hits.length===1){db().prepare('INSERT INTO proclubs_links(owner_id,gamertag,player_id) VALUES(?,?,?)').run(owner,tag,hits[0].id);autoLinked++;}
+  }
+  // The first import switches the bonus on from now, so earlier matches never change anyone's Elo. Turn it off in the panel any time.
+  let turnedOn=false;
+  if(!one('SELECT 1 FROM proclubs_start WHERE owner_id=?',owner)){db().prepare('INSERT INTO proclubs_start(owner_id,started_at) VALUES(?,?)').run(owner,stamp);turnedOn=true;}
+  return {ok:true,matches:data.matches.length,added,skipped,autoLinked,fileLinked,unknownNames,turnedOn};
+}
+
 export function importProclubs(tid:string,user:Actor,input:unknown){
   const data=ImportFile.parse(input);
   return atomic(()=>{
-    const owner=ownerOnly(tid,user),stamp=new Date().toISOString();
-    const insert=db().prepare('INSERT OR IGNORE INTO proclubs_matches(owner_id,match_id,gamertag,played_at,result,rating,goals,assists,mom,seconds_played,imported_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)');
-    let added=0,skipped=0;
-    for(const m of data.matches)for(const p of m.players){
-      const res=insert.run(owner,m.matchId,p.gamertag,new Date(m.playedAt).toISOString(),m.result,p.rating,p.goals,p.assists,p.mom?1:0,p.secondsPlayed,stamp);
-      if(Number(res.changes)>0)added++;else skipped++;
-    }
-    // Gamertags that exactly match one site player's name (ignoring case) are linked automatically; existing links are never changed.
-    let autoLinked=0;
-    const people=rows<{id:string;name:string}>('SELECT id,name FROM community_players WHERE owner_id=?',owner);
-    for(const tag of new Set(data.matches.flatMap(m=>m.players.map(p=>p.gamertag)))){
-      if(one('SELECT 1 FROM proclubs_links WHERE owner_id=? AND gamertag=?',owner,tag))continue;
-      const hits=people.filter(p=>p.name.trim().toLowerCase()===tag.toLowerCase());
-      if(hits.length===1){db().prepare('INSERT INTO proclubs_links(owner_id,gamertag,player_id) VALUES(?,?,?)').run(owner,tag,hits[0].id);autoLinked++;}
-    }
-    // The first upload switches the bonus on from now, so earlier matches never change anyone's Elo. Turn it off in the panel any time.
-    let turnedOn=false;
-    if(!one('SELECT 1 FROM proclubs_start WHERE owner_id=?',owner)){db().prepare('INSERT INTO proclubs_start(owner_id,started_at) VALUES(?,?)').run(owner,stamp);turnedOn=true;}
-    audit(tid,user,'proclubs-import',null,{matches:data.matches.length,added,skipped,autoLinked,turnedOn});
-    return {ok:true,matches:data.matches.length,added,skipped,autoLinked,turnedOn};
+    const result=applyImport(ownerOnly(tid,user),data);
+    audit(tid,user,'proclubs-import',null,result);
+    return result;
+  });
+}
+
+/**
+ * Automatic sync from the Club Report tool on the organizer's PC. Protected by the secret PROCLUBS_PUSH_KEY
+ * (set on the host, at least 24 characters). Without that variable the endpoint is switched off.
+ */
+export function pushProclubs(key:string|null,input:unknown){
+  const expected=process.env.PROCLUBS_PUSH_KEY??'';
+  const a=Buffer.from(key??''),b=Buffer.from(expected);
+  if(expected.length<24||a.length!==b.length||!timingSafeEqual(a,b))fail('Not allowed.',401);
+  const data=ImportFile.parse(input);
+  return atomic(()=>{
+    const owner=one<{id:string}>('SELECT id FROM accounts WHERE owner=1 ORDER BY rowid LIMIT 1')?.id;
+    if(!owner)fail('No organizer account found.',409);
+    return applyImport(owner,data);
   });
 }
 
