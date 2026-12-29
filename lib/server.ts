@@ -28,7 +28,8 @@ import {readEaClub,refreshEaClub,setEaClubAuto,setEaClubEnabled,setEaClubPlayerH
 import {createTeamPlayoff,recordTeamTie,simulateTeamPlayoff,cancelTeamPlayoff,getTeamPlayoff} from './team-playoffs';
 import {answerParticipation,decideParticipation,isViewerByChoice} from './participation';
 import {deleteTournament,TournamentDeletionError} from './tournament-deletion';
-import {proclubsState,importProclubs,linkGamertag,setProclubsStart} from './proclubs-server';
+import {proclubsState,linkGamertag,setProclubsStart} from './proclubs-server';
+
 
 type Member={id:string;tournament_id:string;user_id:string|null;email:string;username:string|null;name:string;role:string;manager_id:string|null;player_id:string|null};
 type Tournament={id:string;name:string;owner_id:string;config:string;created_at:string;awards:string|null;locked_at:string|null;revision:number};
@@ -385,7 +386,7 @@ export async function handle(request:Request,path:string[]):Promise<Response>{
       return json(setPlayerPhoto(t.owner_id,d.playerId,m2?new Uint8Array(Buffer.from(m2[2],'base64')):null));
     }
     if(path[2]==='club-stars'&&!path[3])return json(setClubStars(tid,user,data));
-    if(path[2]==='proclubs'&&path.length===4&&path[3]==='import')return json(importProclubs(tid,user,data));
+
     if(path[2]==='proclubs'&&path.length===4&&path[3]==='link')return json(linkGamertag(tid,user,data));
     if(path[2]==='proclubs'&&path.length===4&&path[3]==='start')return json(setProclubsStart(tid,user,data));
     if(path[2]==='playoffs'&&!path[3])return json(createPlayoff(tid,user,data));

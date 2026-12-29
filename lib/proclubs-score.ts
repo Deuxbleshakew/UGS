@@ -16,7 +16,7 @@ export function matchPoints(row:Pick<ProRow,'result'|'rating'|'goals'|'assists'|
 }
 
 /**
- * Turns imported rows into dated Elo adjustments. Safe to recompute any time: rows are de-duplicated by
+ * Turns saved RB Tiquicia rows into dated Elo adjustments. Safe to recompute any time: rows are de-duplicated by
  * match + gamertag, short games are ignored, and each player's running total stays within ±PROCLUBS_CAP.
  */
 export function proclubsAdjustments(rows:ProRow[],links:Map<string,string>,startedAt:string|null):EloAdjustment[]{
