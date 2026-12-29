@@ -1,4 +1,5 @@
 import {friendlyEloResults} from './friendly-elo';
+import {proclubsAdjustments} from './proclubs-server';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import { database } from '@/scripts/local-store.mjs';
 import { z } from 'zod';
@@ -82,7 +83,7 @@ export function communityRankings(ownerId:string){
   events.push(...friendlyEloResults());
   const rated=new Set(events.flatMap(e=>[e.home,e.away]));
   // People the organizer marked as "just following" stay out of the table, but their results still count for opponents.
-  const table=eloRankings(listPlayers(ownerId).filter(p=>!placeholders.has(p.id)||rated.has(p.id)||p.in_tournament===0),events);
+  const table=eloRankings(listPlayers(ownerId).filter(p=>!placeholders.has(p.id)||rated.has(p.id)||p.in_tournament===0),events,proclubsAdjustments(ownerId));
   return table.filter(p=>p.in_tournament!==0).map((p,i)=>({...p,rank:i+1}));
 }
 

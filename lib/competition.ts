@@ -1,4 +1,5 @@
 import type { Config, Fixture, Report } from './domain';
+import type { EloAdjustment } from './proclubs-score';
 
 export const ELO_START = 1000;
 export const ELO_K = 32;
@@ -18,6 +19,10 @@ export function scorelineMultiplier(match:EloResult){
   const winner=Math.max(h,a),loser=Math.min(h,a);
   return 1+0.05*Math.min(4,Math.max(0,winner-1))+0.05*Math.min(4,winner-loser-1)+(loser===0?0.1:0);
 }
+// Inactivity: after more than 14 days without a rated result (match, friendly or Pro Clubs game), the rating loses
+// 10 points, then 10 more for every further full 7 days idle, at most 100 per idle stretch. It never pushes anyone below the starting Elo.
+export const DECAY_GRACE_DAYS=14,DECAY_STEP_DAYS=7,DECAY_STEP_POINTS=10,DECAY_MAX=100;
+export function inactivityPenalty(idleDays:number){return idleDays<=DECAY_GRACE_DAYS?0:Math.min(DECAY_MAX,DECAY_STEP_POINTS*(Math.floor((idleDays-DECAY_GRACE_DAYS)/DECAY_STEP_DAYS)+1));}
 export type EloRow = CommunityPlayer & { rating:number; rank:number; played:number; wins:number; draws:number; losses:number; lastChange:number; peak:number; form:string[] };
 export type SeededPlayer = { id:string; name:string; rating:number; seed:number };
 export type PlayoffTie = { id:string; playoff_id:string; round:number; position:number; player_a:string; player_b:string|null };
@@ -25,11 +30,18 @@ export type Playoff = { id:string; tournament_id:string; name:string; target:num
 export type TieResult = { complete:boolean; winner:string|null; a:number; b:number; penalties:boolean; bye:boolean };
 
 // Finalized fixtures are the source of truth: recalculation cannot double-credit a result.
-export function eloRankings(players:CommunityPlayer[], results:EloResult[]):EloRow[]{
+export function eloRankings(players:CommunityPlayer[], results:EloResult[], adjustments:EloAdjustment[]=[], now:string=new Date().toISOString()):EloRow[]{
   const rows=new Map<string,EloRow>(players.map(p=>[p.id,{...p,rating:ELO_START,rank:0,played:0,wins:0,draws:0,losses:0,lastChange:0,peak:ELO_START,form:[]}]));
+  const lastActive=new Map<string,string>();
+  const decay=(row:EloRow,at:string)=>{const prev=lastActive.get(row.id);if(prev){const pen=inactivityPenalty((Date.parse(at)-Date.parse(prev))/864e5);if(pen>0&&row.rating>ELO_START)row.rating=Math.round(Math.max(ELO_START,row.rating-pen)*1e6)/1e6;}if(!prev||at>prev)lastActive.set(row.id,at);};
+  // Pro Clubs bonuses are dated points added between matches. They move the rating but are not rated results.
+  const adj=[...adjustments].sort((a,b)=>a.at.localeCompare(b.at)||a.id.localeCompare(b.id));let ai=0;
+  const applyAdjustments=(upTo?:string)=>{while(ai<adj.length&&(upTo===undefined||adj[ai].at<=upTo)){const a=adj[ai++],row=rows.get(a.player);if(!row)continue;decay(row,a.at);row.rating=Math.round((row.rating+a.delta)*1e6)/1e6;row.peak=Math.max(row.peak,row.rating);}};
   for(const match of [...results].sort((a,b)=>a.at.localeCompare(b.at)||a.order-b.order||a.id.localeCompare(b.id))){
+    applyAdjustments(match.at);
     const home=rows.get(match.home),away=rows.get(match.away);
     if(!home||!away||home.id===away.id)continue;
+    decay(home,match.at);decay(away,match.at);
     const expected=1/(1+10**((away.rating-home.rating)/400));
     const delta=Math.round(ELO_K*(match.score-expected)*(match.weight??1)*scorelineMultiplier(match)*1e6)/1e6;
     for(const [row,base,score,own,opp] of [[home,delta,match.score,match.homeStars,match.awayStars],[away,-delta,1-match.score,match.awayStars,match.homeStars]] as const){
@@ -40,6 +52,8 @@ export function eloRankings(players:CommunityPlayer[], results:EloResult[]):EloR
       row.form=[...row.form,outcome].slice(-5);
     }
   }
+  applyAdjustments();
+  for(const row of rows.values())if(lastActive.has(row.id))decay(row,now);
   const sorted=[...rows.values()].sort((a,b)=>Number(b.played>0)-Number(a.played>0)||b.rating-a.rating||a.name.localeCompare(b.name)||a.id.localeCompare(b.id));
   sorted.forEach((r,i)=>{r.rank=!r.played?0:i&&Math.abs(r.rating-sorted[i-1].rating)<1e-6?sorted[i-1].rank:i+1;});
   return sorted;
